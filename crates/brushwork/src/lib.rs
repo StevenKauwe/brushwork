@@ -23,6 +23,7 @@
 #[cfg(feature = "gpu")]
 mod fast_photo;
 mod gpu;
+pub mod lessons;
 #[cfg(feature = "gpu")]
 pub use fast_photo::{FastPhotoOptions, FastPhotoResolution, paint_photo_image_fast_async, resize_photo_fast};
 #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
