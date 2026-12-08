@@ -53,6 +53,11 @@ A film's `main` usually hands its command line to `brushwork::run` (one frame: `
 `brushwork::run_clip` (a stretch: `oilclip <t0> <t1> <dir>`). `brushwork::run_photo_with` paints a photograph.
 `Painting`, `paint_body` and the p5.brush-style `brush_fill` / `brush_wash` / `brush_stroke` lay strokes directly.
 
+### Plan the dark and light before adding detail
+
+In the [two-value heron study](docs/notan.md), one change to the far bank's paint brings the bird out of the
+landscape. Try the exercise on a shot whose subject disappears at thumbnail size.
+
 ### Lightweight strokes and cached stamps
 
 For a Canvas2D overlay or another lightweight renderer, `brushwork_kit::marks` plans paint without running the oil
