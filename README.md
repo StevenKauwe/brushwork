@@ -28,6 +28,9 @@ and any corner the hand paused on stay where they were.
 
 ## Use
 
+The [toolchain file](rust-toolchain.toml) pins the Rust release for development and CI, including the Wasm target.
+With rustup, Cargo picks up that pin in this checkout. It is not a minimum Rust version promised to downstream crates.
+
 ```rust
 use brushwork::{Style, paint_frame, set_style};
 use brushwork_paint::prelude::*;
