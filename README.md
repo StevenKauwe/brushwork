@@ -19,6 +19,9 @@ and any corner the hand paused on stay where they were.
 
 - [Direct oil portraits: a brush study after Sargent’s teaching](docs/sargent-portrait.md).
   One original portrait in three paint passes, from large middle tones to selected edges and late accents.
+- [Direct brush technique for painting agents](docs/direct-brush-agent.md). Subject-agnostic instructions for
+  choosing marks, checking the image, and deciding what to keep or repaint.
+- [Brushwork Studio MCP](docs/studio-mcp.md). Apply real strokes, inspect previews and crops, and branch to revise.
 
 ## Crates
 

@@ -4,6 +4,8 @@
 same canvas. Start with the broad areas of tone; give the cheek a loaded pull that turns
 into shadow; save the small contrasts until the head already reads. This is a studio
 exercise, not a copy of a Sargent picture or a claim to reproduce his exact handling.
+For the subject-agnostic version and its revision loop, see the [agent field lesson](direct-brush-agent.md)
+and [Studio MCP tools](studio-mcp.md).
 
 | 01 · Lay in the masses | 02 · Turn the planes | 03 · Place the accents |
 | --- | --- | --- |
