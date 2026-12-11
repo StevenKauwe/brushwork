@@ -7,7 +7,7 @@ use brushwork_paint::{Film, Lighting, Rec, Role, Shot, wash};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     pub col: Col,
-    /// A subject: modelled in light, smaller brushes and thicker paint, throws a shadow, is looked at.
+    /// A subject: modelled in light, smaller brushes and thicker paint, is looked at.
     pub subject: bool,
     /// Drawn with the film's ink outline (stated on the shadow side, lost towards the light).
     pub outline: bool,
@@ -15,6 +15,9 @@ pub struct Shape {
     /// what is there, in a colour the painter derives from it and the light), or a glowing light (luminous paint
     /// with a glow round it, and the scene's key light comes from it).
     pub kind: Kind,
+    /// Who the shape is: its strokes are seeded from this, never from its place in the list, so removing or adding
+    /// another shape repaints nothing else.
+    pub id: u32,
     pub pts: Vec<[f64; 2]>,
 }
 
@@ -58,7 +61,7 @@ pub struct Light {
 /// The palette the page offers.
 pub const PALETTE: [u32; 10] = [0x1B2A5A, 0x3E6E9E, 0xE8B866, 0xD9663A, 0xB5652F, 0x6E8B3D, 0x2F4A2A, 0x6B4A3A, 0xF2EEDC, 0x1D1A1F];
 
-/// Shapes as one flat list of numbers for postMessage: per shape `r g b flags n x0 y0 x1 y1 ...`.
+/// Shapes as one flat list of numbers for postMessage: per shape `r g b flags id n x0 y0 x1 y1 ...`.
 pub fn encode(shapes: &[Shape]) -> Vec<f32> {
     let mut v = vec![];
     for s in shapes {
@@ -69,6 +72,7 @@ pub fn encode(shapes: &[Shape]) -> Vec<f32> {
             Kind::Glow => 2,
         };
         v.push((s.subject as u8 | (s.outline as u8) << 1 | kind << 2) as f32);
+        v.push(s.id as f32);
         v.push(s.pts.len() as f32);
         for p in &s.pts {
             v.push(p[0] as f32);
@@ -81,11 +85,12 @@ pub fn encode(shapes: &[Shape]) -> Vec<f32> {
 pub fn decode(v: &[f32]) -> Vec<Shape> {
     let mut out = vec![];
     let mut i = 0;
-    while i + 5 <= v.len() {
+    while i + 6 <= v.len() {
         let col = [v[i] as f64, v[i + 1] as f64, v[i + 2] as f64];
         let flags = v[i + 3] as u8;
-        let n = v[i + 4] as usize;
-        i += 5;
+        let id = v[i + 4] as u32;
+        let n = v[i + 5] as usize;
+        i += 6;
         if i + 2 * n > v.len() {
             break;
         }
@@ -96,7 +101,7 @@ pub fn decode(v: &[f32]) -> Vec<Shape> {
             2 => Kind::Glow,
             _ => Kind::Plain,
         };
-        out.push(Shape { col, subject: flags & 1 != 0, outline: flags & 2 != 0, kind, pts });
+        out.push(Shape { col, subject: flags & 1 != 0, outline: flags & 2 != 0, kind, id, pts });
     }
     out
 }
@@ -104,6 +109,7 @@ pub fn decode(v: &[f32]) -> Vec<Shape> {
 thread_local! {
     static SCENE: std::cell::RefCell<Vec<Shape>> = const { std::cell::RefCell::new(Vec::new()) };
     static LIGHT: std::cell::Cell<Light> = const { std::cell::Cell::new(Light { preset: 0, from: 0 }) };
+    static SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
 }
 
 /// The one shot of the page's film: the shapes, back to front. Subjects are their own family (the painter's cast).
@@ -112,8 +118,9 @@ fn shot(r: &mut Rec, _t: f64, _lt: f64) {
         let n = pts.len().max(1) as f64;
         [pts.iter().map(|q| q[0]).sum::<f64>() / n, pts.iter().map(|q| q[1]).sum::<f64>() / n]
     };
+    let k = SCALE.with(|c| c.get());
     SCENE.with(|s| {
-        let shapes = s.borrow();
+        let shapes: Vec<_> = s.borrow().iter().map(|s| Shape { pts: s.pts.iter().map(|q| [q[0] * k, q[1] * k]).collect(), ..s.clone() }).collect();
         let light = LIGHT.with(|l| l.get());
         let (_, preset) = LIGHTS[light.preset % LIGHTS.len()];
         // the key light: the last glowing shape, else the chosen light from the chosen side
@@ -121,9 +128,14 @@ fn shot(r: &mut Rec, _t: f64, _lt: f64) {
             Some(g) => Lighting { key: g.col, ..preset.at(centre(&g.pts)) },
             None => preset.from_dir(FROM[light.from % FROM.len()].1),
         };
+        // The drawing is seen through the film's camera: the world is the drawing k times larger (a film's 1920 px
+        // across), and the camera at zoom 1/k shows it at the page's size, in the same top-left region. Every brush,
+        // outline and size threshold is chosen for a film frame, then seen at the page's size. (Painted in page
+        // pixels, every mark was k times too coarse: 1.875 at 1024 wide, 2.5 on a phone.)
+        r.cam_begin(960.0 * k, 540.0 * k, 1.0 / k, 0.0);
         r.light(lighting);
-        for (i, shape) in shapes.iter().enumerate() {
-            r.boil(if shape.subject { format!("subject{i}") } else { format!("ground{i}") });
+        for shape in &shapes {
+            r.boil(if shape.subject { format!("subject{}", shape.id) } else { format!("ground{}", shape.id) });
             let po = if shape.outline { wash(shape.col) } else { wash(shape.col).no_ink() };
             match shape.kind {
                 Kind::Plain => r.paint("shape", &shape.pts, po),
@@ -132,18 +144,24 @@ fn shot(r: &mut Rec, _t: f64, _lt: f64) {
                 Kind::Glow => r.paint("light", &shape.pts, po.no_ink().role(Role::Light)),
             }
         }
+        r.cam_end();
     });
 }
 
 /// A film of the shapes (one still shot) in a light, for `brushwork::paint_frame`. The shapes live on this thread.
-pub fn film(shapes: Vec<Shape>, light: Light) -> Film {
+/// `w` is the width of the page's painted region.
+pub fn film(shapes: Vec<Shape>, light: Light, w: f64) -> Film {
     SCENE.with(|s| *s.borrow_mut() = shapes);
     LIGHT.with(|l| l.set(light));
+    SCALE.with(|c| c.set(brushwork::WIDTH as f64 / w));
     Film::new("canvas", 1.0, vec![Shot::new(0.0, "canvas", shot)], "/brushwork/canvas/film")
 }
 
+/// The page's linen: the colour the drawing is shown on and the canvas is primed with.
+pub const LINEN: u32 = 0xd8cfc0;
+
 /// The style the page paints with: shapes marked as subjects are the cast.
-pub const STYLE: brushwork::Style = brushwork::Style { cast: &["subject"], ..brushwork::Style::DEFAULT };
+pub const STYLE: brushwork::Style = brushwork::Style { cast: &["subject"], ground: Some(rgb(LINEN)), ..brushwork::Style::DEFAULT };
 
 /// The scene that loads with the page, laid out for a canvas `w` x `h` (designed at 1024 x 576): an owl on a branch
 /// at dusk, under a big moon.
@@ -152,10 +170,10 @@ pub fn sample(w: f64, h: f64) -> Vec<Shape> {
     let at = |pts: Vec<[f64; 2]>| pts.into_iter().map(|[x, y]| [x * sx, y * sy]).collect::<Vec<_>>();
     let rect = |x: f64, y: f64, w: f64, h: f64| at(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
     let ell = |cx: f64, cy: f64, rx: f64, ry: f64, n: usize, rot: f64| at(ell_pts(cx, cy, rx, ry, n, rot));
-    let ground = |col: u32, pts: Vec<[f64; 2]>| Shape { col: rgb(col), subject: false, outline: false, kind: Kind::Plain, pts };
-    let subject = |col: u32, outline: bool, pts: Vec<[f64; 2]>| Shape { col: rgb(col), subject: true, outline, kind: Kind::Plain, pts };
-    let glow = |col: u32, pts: Vec<[f64; 2]>| Shape { col: rgb(col), subject: false, outline: false, kind: Kind::Glow, pts };
-    let shadow = |pts: Vec<[f64; 2]>| Shape { col: rgb(0x1D1A1F), subject: false, outline: false, kind: Kind::Shadow, pts };
+    let ground = |col: u32, pts: Vec<[f64; 2]>| Shape { col: rgb(col), subject: false, outline: false, kind: Kind::Plain, id: 0, pts };
+    let subject = |col: u32, outline: bool, pts: Vec<[f64; 2]>| Shape { col: rgb(col), subject: true, outline, kind: Kind::Plain, id: 0, pts };
+    let glow = |col: u32, pts: Vec<[f64; 2]>| Shape { col: rgb(col), subject: false, outline: false, kind: Kind::Glow, id: 0, pts };
+    let shadow = |pts: Vec<[f64; 2]>| Shape { col: rgb(0x1D1A1F), subject: false, outline: false, kind: Kind::Shadow, id: 0, pts };
     vec![
         ground(0x22325F, rect(-20.0, -20.0, 1064.0, 260.0)),
         ground(0x4A5C8E, rect(-20.0, 220.0, 1064.0, 140.0)),
@@ -177,6 +195,10 @@ pub fn sample(w: f64, h: f64) -> Vec<Shape> {
         subject(0x1D1A1F, false, ell(360.0, 173.0, 6.0, 6.0, 12, 0.0)),
         subject(0x1D1A1F, false, ell(400.0, 173.0, 6.0, 6.0, 12, 0.0)),
     ]
+    .into_iter()
+    .zip(1..)
+    .map(|(s, id)| Shape { id, ..s })
+    .collect()
 }
 
 #[cfg(test)]
@@ -189,20 +211,38 @@ mod tests {
         let back = decode(&encode(&s));
         assert_eq!(back.len(), s.len());
         for (a, b) in s.iter().zip(&back) {
-            assert_eq!((a.subject, a.outline, a.pts.len()), (b.subject, b.outline, b.pts.len()));
+            assert_eq!((a.id, a.kind, a.subject, a.outline, a.pts.len()), (b.id, b.kind, b.subject, b.outline, b.pts.len()));
             assert!(a.pts.iter().zip(&b.pts).all(|(p, q)| (p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3));
         }
     }
 
     #[test]
     fn the_sample_paints_in_its_region() {
-        let (w, h) = (256usize, 144usize);
+        let (w, h) = (768usize, 432usize);
         brushwork::set_style(STYLE);
-        let rgb = brushwork::paint_frame(&film(sample(w as f64, h as f64), Light::default()), 0.0, 1);
-        let blank = brushwork::Painting::new().lit();
+        let rgb = brushwork::paint_frame(&film(sample(w as f64, h as f64), Light::default(), w as f64), 0.0, 1);
+        let blank = brushwork::paint_frame(&film(vec![], Light::default(), w as f64), 0.0, 1);
         let px = |img: &[u8], x: usize, y: usize| img[(y * brushwork::WI + x) * 3..(y * brushwork::WI + x) * 3 + 3].to_vec();
         // the owl's middle is painted; far outside the region the canvas is untouched
-        assert_ne!(px(&rgb, 95, 62), px(&blank, 95, 62));
+        assert_ne!(px(&rgb, 285, 187), px(&blank, 285, 187));
         assert_eq!(px(&rgb, 1500, 900), px(&blank, 1500, 900));
+    }
+
+    #[test]
+    fn removing_a_shape_repaints_no_other() {
+        use brushwork_kit::rect_pts;
+
+        let (w, h) = (768usize, 432usize);
+        brushwork::set_style(STYLE);
+        let left = Shape { col: rgb(0x22325F), subject: false, outline: false, kind: Kind::Plain, id: 1, pts: rect_pts(40.0, 60.0, 200.0, 300.0) };
+        let right = Shape { col: rgb(0x4A5C8E), id: 2, pts: rect_pts(430.0, 60.0, 300.0, 300.0), ..left };
+        let owl = Shape { col: rgb(0xB5652F), subject: true, outline: true, id: 3, pts: ell_pts(580.0, 210.0, 90.0, 70.0, 32, 0.0), ..right };
+        let all = brushwork::paint_frame(&film(vec![left, right.clone(), owl.clone()], Light::default(), w as f64), 0.0, 1);
+        let without_left = brushwork::paint_frame(&film(vec![right, owl], Light::default(), w as f64), 0.0, 1);
+        for y in 0..h {
+            let start = (y * brushwork::WI + 400) * 3;
+            let end = (y * brushwork::WI + w) * 3;
+            assert!(all[start..end] == without_left[start..end], "removing the left shape changed row {y} on the right");
+        }
     }
 }

@@ -45,9 +45,9 @@ let rgb: Vec<u8> = paint_frame(&film, 0.5, 1);         // 1920 x 1080, 8-bit RGB
 ```
 
 The whole program is `cargo run --release --example frame -- out.png`. A [`Style`](crates/brushwork/src/lib.rs) says
-what is special about a film: its cast (painted with smaller brushes and thicker paint, modelled in light, and
-throwing shadows), its airy families (watercolour in mixed media), and so on. Everything else is the same for every
-film.
+what is special about a film: its cast (painted with smaller brushes and thicker paint and modelled in light),
+its airy families (watercolour in mixed media), and so on. A film may also prime its canvas with
+a `ground` of its own (the canvas page uses its linen). Everything else is the same for every film.
 
 A film's `main` usually hands its command line to `brushwork::run` (one frame: `oil <t> <out.png>`) and
 `brushwork::run_clip` (a stretch: `oilclip <t0> <t1> <dir>`). `brushwork::run_photo_with` paints a photograph.
@@ -299,7 +299,8 @@ from a flicker that was once seen in a film:
 - `a_fade_fades_and_leaves_without_a_pop`, `a_translucent_wash_is_mixed_down_not_glazed_in_streaks`
 - `a_strap_widening_from_a_line_to_an_area_never_pops`, `close_thin_strips_stay_apart`
 - `a_shadow_is_a_glaze_that_keeps_what_it_falls_on`, `a_shadow_fading_in_and_a_glow_growing_never_pop`
-- `a_light_gliding_over_a_still_sky_moves_no_texture`, `a_shape_cut_by_the_frame_is_the_same_shape_cut_off`, ...
+- `a_light_gliding_over_a_still_sky_moves_no_texture`, `a_shape_cut_by_the_frame_is_the_same_shape_cut_off`
+- `a_moving_shape_carries_its_brushwork`, ...
 
 `cargo test --release` runs them on the CPU; `OIL_TEST_BACKEND=gpu cargo test --release --features brushwork/gpu`
 runs them on the GPU. For a rendered film, `flickscan <dir> <first> <last>` lists any block that changes for a frame

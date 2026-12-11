@@ -4,6 +4,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
+  ground, so there are **no oil pixel changes** for films that do not set it.
 - `brushwork-kit::marks`: dependency-free, renderer-neutral plans for lightweight bristle strokes, progressive
   dabs, curved dab/flick stamps and rimmed spatter. Callers provide paths, packed RGB colours and light/dark mixing
   targets; no product palettes, events, timing, animation physics or renderer dependencies are included.
@@ -15,6 +17,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   browser input bounded. Tiny stamps expand padding rather than clip minimum-width bristles or rims.
 - **No oil pixel changes:** this is an opt-in planner, separate from the existing CPU/GPU engines. The existing
   example frame's PNG hashes identically before and after; no engine, shader or painter formulas changed.
+- **Oil pixel changes (films):** A frame's shapes are blocked in first with a lean, broad layer of their own
+  colour. Their body strokes turn along the shape only near its edge, and the cut-in band round each shape is
+  gone. The photo painters (`paint_body`, `run_photo` and the fast photo painter) are byte-identical.
+- **Oil pixel changes (films):** Cast subjects no longer throw an automatic shadow. A film that wants one draws
+  a shadow shape (`Po::shadow_of`). The photo painters are byte-identical.
 
 ## Known, for 0.7
 

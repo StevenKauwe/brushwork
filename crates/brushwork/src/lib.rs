@@ -51,8 +51,8 @@ static DEPTH: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy)]
 pub struct Style {
     /// The families (boil keys, matched as prefixes) of the film's characters. The painter models these as forms
-    /// in light, lets them cast shadows, paints them with smaller brushes and thicker paint, and looks at them.
-    /// Everything else is scenery.
+    /// in light, paints them with smaller brushes and thicker paint, and looks at them. A film says where their
+    /// shadows fall with shadow shapes (`Po::shadow_of`). Everything else is scenery.
     pub cast: &'static [&'static str],
     /// Families that are far away or have no substance (the sky, the distance): in mixed media they are watercolour.
     pub airy: &'static [&'static str],
@@ -67,9 +67,13 @@ pub struct Style {
     /// The film's palette (0-255 colours): shadows are mixed from it, so they harmonise with everything else. Empty:
     /// shadows are mixed with the ambient light's colour.
     pub palette: &'static [Col],
+    /// The colour (0-255) the frame's canvas is primed with. None: the warm toned ground. (Watercolour and mixed
+    /// media paint on their paper whatever this says.)
+    pub ground: Option<Col>,
 }
 impl Style {
-    pub const DEFAULT: Style = Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[] };
+    pub const DEFAULT: Style =
+        Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[], ground: None };
 }
 /// Where strokes are laid: on the CPU (the reference) or on the GPU (the `gpu` feature; see gpu.rs).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -111,8 +115,8 @@ pub enum Band {
     Far,
     Sky,
 }
-/// The style map: how each band is brushed. `veil` is the hue pull toward the frame's own early sky (0 = none);
-/// `pickup_add` cranks the wet-into-wet fusion; `ridge` scales the paint's relief; `contour` states edges.
+/// The style map: how each band is brushed. `veil` is the hue pull toward the frame's own early sky (0 = none).
+/// `pickup_add` cranks the wet-into-wet fusion, and `ridge` scales the paint's relief.
 #[derive(Clone, Copy)]
 struct Recipe {
     detail: f32,
@@ -121,16 +125,15 @@ struct Recipe {
     ridge: f32,
     opacity: f32,
     veil: f32,
-    contour: bool,
 }
 /// One table, authored in one place. MID and NEAR are today's painting exactly (no change); SUBJECT is untouched
 /// bristle, ridge and light. SKY and FAR are the distance: few long strokes, thin, fused, no relief, hue-pulled.
 const STYLE: [Recipe; 5] = [
-    Recipe { detail: 0.8, body: 1.15, pickup_add: 0.0, ridge: 1.0, opacity: 1.0, veil: 0.0, contour: true }, // SUBJECT
-    Recipe { detail: 1.25, body: 0.7, pickup_add: 0.0, ridge: 1.0, opacity: 1.0, veil: 0.0, contour: true }, // NEAR (today)
-    Recipe { detail: 1.25, body: 0.7, pickup_add: 0.0, ridge: 1.0, opacity: 1.0, veil: 0.0, contour: true }, // MID (today)
-    Recipe { detail: 1.7, body: 0.35, pickup_add: 0.5, ridge: 0.0, opacity: 0.82, veil: 0.3, contour: false }, // FAR
-    Recipe { detail: 2.4, body: 0.1, pickup_add: 0.62, ridge: 0.0, opacity: 0.62, veil: 0.32, contour: false }, // SKY
+    Recipe { detail: 0.8, body: 1.15, pickup_add: 0.0, ridge: 1.0, opacity: 1.0, veil: 0.0 }, // SUBJECT
+    Recipe { detail: 1.25, body: 0.7, pickup_add: 0.0, ridge: 1.0, opacity: 1.0, veil: 0.0 }, // NEAR (today)
+    Recipe { detail: 1.25, body: 0.7, pickup_add: 0.0, ridge: 1.0, opacity: 1.0, veil: 0.0 }, // MID (today)
+    Recipe { detail: 1.7, body: 0.35, pickup_add: 0.5, ridge: 0.0, opacity: 0.82, veil: 0.3 }, // FAR
+    Recipe { detail: 2.4, body: 0.1, pickup_add: 0.62, ridge: 0.0, opacity: 0.62, veil: 0.32 }, // SKY
 ];
 fn band_of(family: &str) -> Band {
     style().bands.map_or(Band::Mid, |f| f(family))
@@ -1849,10 +1852,12 @@ pub fn paint_body(p: &mut Painting, pts: &[[f32; 2]], col: [f32; 3], alt: [f32; 
 /// `form`: how much the shape is modelled by the scene's light (0 = a flat plane, 1 = a rounded form).
 #[allow(clippy::too_many_arguments)]
 fn paint_form(p: &mut Painting, pts: &[[f32; 2]], col: [f32; 3], alt: [f32; 3], opacity: f32, seed: u32, detail: f32, body: f32, tool: Tool, form: f32) {
-    paint_form_band(p, pts, col, alt, opacity, seed, detail, body, tool, form, 0.0, true)
+    paint_form_band(p, pts, col, alt, opacity, seed, detail, body, tool, form, 0.0, true, false)
 }
-/// as `paint_form`, with the band's two in-stroke knobs: `pickup_add` cranks the wet-into-wet fusion (the KM mix
-/// does the merging, no blur), and `contour` says whether the edge is stated at all
+/// As `paint_form`, with `pickup_add` for the wet-into-wet fusion (the KM mix does the merging) and `contour` to cut
+/// in the edge. With `layered`, a frame's shape is blocked in first with a lean, broad layer of its own colour.
+/// Its strokes turn along it only near its edge, by depth into the shape. Without it the strokes turn as before,
+/// by brush widths (the detailed photo painter and openings).
 fn paint_form_band(
     p: &mut Painting,
     pts: &[[f32; 2]],
@@ -1866,6 +1871,7 @@ fn paint_form_band(
     form: f32,
     pickup_add: f32,
     contour: bool,
+    layered: bool,
 ) {
     let n = pts.len() as f32;
     let c = [pts.iter().map(|q| q[0]).sum::<f32>() / n, pts.iter().map(|q| q[1]).sum::<f32>() / n];
@@ -1972,9 +1978,9 @@ fn paint_form_band(
     // window centred on the centroid with the clipped radius missed the visible part entirely).
     let mut spots = plan_slots(pts, c, lo, hi, width, base, seed, long);
     spots.sort_by_key(|(_, id, _)| h32(*id));
-    // A light is covered completely, in two layers, the second across the first: luminous paint with the dark
-    // showing through a gap reads as a hole, not as paint. (By degrees of how much the shape is a light.)
-    if mode.clean > 0.001 {
+    // A light is covered completely (dark showing through a gap reads as a hole in luminous paint). The block-in
+    // does this for a frame. Without it a second lattice crosses the first, by degrees of how clean the paint is.
+    if !layered && mode.clean > 0.001 {
         let mut more = plan_slots(pts, c, lo, hi, width, base + 0.9, seed ^ 0x5EED_0001, long);
         more.sort_by_key(|(_, id, _)| h32(*id));
         spots.extend(more.into_iter().map(|(q, id, e)| (q, id, e * mode.clean)));
@@ -1995,6 +2001,50 @@ fn paint_form_band(
     }
     // the colours of the form turning from the light, mixed once for the whole shape
     let shade_tab = scene().filter(|_| form > 0.0).map(|sc| ShadeTable::new(&sc.l, col));
+    let lit_at = |q: [f32; 2]| -> [f32; 3] {
+        match scene() {
+            Some(sc) => {
+                let lt = sc.l.towards(c);
+                let across = ((q[0] - c[0]) * -lt[0] + (q[1] - c[1]) * -lt[1]) / (small * 0.5).max(1.0);
+                match &shade_tab {
+                    Some(tab) => sc.turned(tab, col, across, form),
+                    None => col,
+                }
+            }
+            None => col,
+        }
+    };
+    // Block in first, lean (the photo painter's order, and a painter's): a broad flat laid thinly over the whole
+    // shape in its own colour where it is (in its light), so the body strokes over it never leave the ground
+    // showing between them. Its lattice hangs on the shape like the body's, so it travels with the shape.
+    if layered {
+        let bw = width * 1.7;
+        let mut under = plan_slots(pts, c, lo, hi, bw, base, seed ^ 0xB10C_0001, 1.0);
+        under.sort_by_key(|(_, id, _)| h32(*id));
+        for (q, id, e) in under {
+            let lit = lit_at(q);
+            p.stroke(
+                &Stroke {
+                    c: q,
+                    angle: base + (hf(id, 3) - 0.5) * 0.2,
+                    len: bw * (3.0 + 1.5 * hf(id, 5)),
+                    width: bw * (0.85 + 0.3 * hf(id, 6)),
+                    bend: 0.06,
+                    col: lit,
+                    alt: shifted(lit, 0.96, -0.2),
+                    opacity: opacity * 0.95 * e,
+                    pickup: 0.08,
+                    load: 0.3,
+                    part: Some((h32(id) >> 2, true, true)),
+                    span: (0.0, 1.0),
+                    tool: Tool::Flat,
+                    picked: Some(flat_under(&p.flat, q[0], q[1], bw * 0.3)),
+                    along: 0.0,
+                },
+                Some((&mask, o, sz)),
+            );
+        }
+    }
     for (q, id, edge_k) in spots {
         // Brushwork within a plane is deliberate: one direction, drifting slowly. Near where the colour ends it
         // turns to run ALONG that edge, so two colours meet with their strokes side by side, never with one
@@ -2019,7 +2069,15 @@ fn paint_form_band(
         // (a light's strokes follow its round edge too)
         let calm = (1.0 - form.clamp(0.0, 1.0)) * (1.0 - mode.model);
         let pull = (-(near / (width * (1.6 - 1.0 * calm))).powi(2)).exp();
-        let swirl = drift + turn_to * pull;
+        // A frame's strokes turn along the shape only near its edge, by how deep they sit in it (on a round form
+        // they used to cross at large angles even well inside it).
+        let rim = if layered {
+            let depth = signed_depth(pts, q, thick) / (thick * 0.5).max(1.0);
+            1.0 - smooth(0.08, 0.25 + 0.3 * (1.0 - calm), depth)
+        } else {
+            pull
+        };
+        let swirl = drift + turn_to * rim;
         // Broken colour, the way a painter remixes as they go: value and warmth drift slowly across the area, and
         // each stroke differs a little from its neighbour. Lively on a subject, close in value in the distance (a
         // random jump from every stroke to the next made skies and big shapes a patchwork of dabs).
@@ -2032,17 +2090,7 @@ fn paint_form_band(
         let k = 1.0 + (0.07 * field(0xB0) + 0.05 * (hf(id, 4) - 0.5) * (0.3 + 0.7 * lively)) * even;
         let warm = (0.8 * field(0xB1) + 0.5 * (hf(id, 8) - 0.5) * (0.25 + 0.75 * lively)) * even;
         // which side of the form this stroke is on
-        let lit_col = match scene() {
-            Some(sc) => {
-                let lt = sc.l.towards(c);
-                let across = ((q[0] - c[0]) * -lt[0] + (q[1] - c[1]) * -lt[1]) / (small * 0.5).max(1.0);
-                match &shade_tab {
-                    Some(tab) => sc.turned(tab, col, across, form),
-                    None => col,
-                }
-            }
-            None => col,
-        };
+        let lit_col = lit_at(q);
         // Wet into wet. Near its edge a stroke works in the wet paint it meets there: where the two colours are
         // close in value the edge is lost in the blend, where they contrast it stays found; in the distance more is
         // blended, so backgrounds fuse. Deep inside a shape the brush carries its own fresh paint: it no longer
@@ -2073,13 +2121,15 @@ fn paint_form_band(
                 own_alt = pigment_mix(own_alt, under, blend);
             }
         }
+        // (a modelled form's strokes are shorter, so they follow its turning)
+        let shorter = if layered { 1.0 - 0.45 * smooth(0.3, 0.8, form) } else { 1.0 };
         p.stroke(
             &Stroke {
                 c: q,
                 angle: base + swirl,
                 // (a little longer than the paint it lays: its bristles land and lift a way in from its ends)
                 // (a big brush's rounded ends cover less: its strokes run a little longer to overlap as much)
-                len: width * (3.6 + 3.6 * hf(id, 5)) * (1.0 - 0.35 * pull) * long * (1.0 + 0.3 * smooth(28.0, 80.0, width / z)),
+                len: width * (3.6 + 3.6 * hf(id, 5)) * (1.0 - 0.35 * rim) * shorter * long * (1.0 + 0.3 * smooth(28.0, 80.0, width / z)),
                 width: width * (0.75 + 0.5 * hf(id, 6)),
                 // strokes are arcs from the wrist: mostly bowed the same way, never ruler-straight
                 bend: (0.12 + (hf(id, 7) - 0.5) * 0.2) / long,
@@ -2120,8 +2170,8 @@ fn paint_form_band(
             }
         }
     }
-    // the cut-in edge comes in by degrees as a shape grows past the size that has one (by its true breadth: a
-    // thin shape has no room for a band cut in along each side)
+    // Where `paint_form` cuts in the edge, the band comes in by degrees with the shape's true breadth (a thin
+    // shape has no room for a band along each side). A frame's body strokes meet the edge on their own.
     let contour_k = smooth(SMALLEST * 3.5 * z, SMALLEST * 4.5 * z, thick);
     // (a translucent wash, a veil of light or colour, has no band cut in round it: a painter glazes or scumbles it
     // and leaves its edge soft. Its cut-in sweeps, a flat's ribbed marks along each side, were laid over the shape's
@@ -2774,7 +2824,7 @@ fn paint_opening(p: &mut Painting, pts: &[[f32; 2]], through: [f32; 3], light: f
     {
         let _mode = ModeGuard::set(Mode { clean: 1.0, model: 0.0, line: 0.0 });
         let _soft = SOFT.with(|s| s.replace(0.7));
-        paint_form_band(p, pts, seen, shifted(seen, 1.04, 0.15), 0.97, id, 1.0, 0.35, Tool::Filbert, 0.0, 0.0, false);
+        paint_form_band(p, pts, seen, shifted(seen, 1.04, 0.15), 0.97, id, 1.0, 0.35, Tool::Filbert, 0.0, 0.0, false, false);
         SOFT.with(|s| s.set(_soft));
     }
     if let Some((ink, w)) = rim {
@@ -3035,6 +3085,13 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
         c
     });
     let mut p = Painting::new();
+    // a film may prime its canvas with a colour of its own (the canvas page: its linen)
+    if let Some(g) = style().ground.filter(|_| !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed)) {
+        let g = rgb01(g);
+        for v in [&mut p.col, &mut p.flat, &mut p.behind] {
+            v.fill(g);
+        }
+    }
     // GPU: everything is planned here as usual, and the strokes are laid on the GPU at the end. (Watercolour,
     // mixed media and bite holes paint the canvas directly here, so those frames stay on the CPU.)
     if record && !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed) && style().leaf_tags.is_empty() {
@@ -3431,19 +3488,6 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
                     //    subjects (here: the outlined, smaller shapes).
                     let subject = is_cast(&it.family);
                     let (detail, body) = if subject { (0.8, 1.15) } else { (1.25, 0.7) };
-                    // (the shadow comes in by degrees as a form grows past the size that throws one)
-                    let shadow_k = smooth(30.0 * zoom, 42.0 * zoom, ext_max);
-                    if let (Some(sc), true) = (scene(), subject && shadow_k > 0.001) {
-                        let _shadow = Fade::set(shadow_k);
-                        // a form in light throws a shadow onto what is behind it: the same shape, moved away from the
-                        // light, glazed over whatever is there in its own shadow colour (it used to be laid as dark
-                        // paint, half of what was under it, which read as near-black patches on the owl), crisp where
-                        // it leaves the form. It is a shallow shadow (the form stands close to what it falls on).
-                        let lt = sc.l.towards(centre);
-                        let d = (ext_min * 0.2).min(26.0 * zoom);
-                        let cast: Vec<[f32; 2]> = pts.iter().map(|q| [q[0] - lt[0] * d, q[1] - lt[1] * d * 1.15]).collect();
-                        paint_cast_shadow(&mut p, &cast, Some(&pts), 0.6, 0.15, id ^ 0x5AD0);
-                    }
                     let (detail, body) = match scene() {
                         // brush and paint by attention as well: small and thick where the eye is, broad and thin elsewhere
                         Some(sc) => {
@@ -3474,7 +3518,9 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
                         // (a plane of scenery is lit nearly evenly: only a hint of turning)
                         if subject { 1.0 } else { 0.15 * (1.0 - smooth(800.0, 1000.0, ext_max / zoom)) },
                         rec.pickup_add,
-                        rec.contour,
+                        // (no band cut in round the edge, and blocked in first: see `paint_form_band`)
+                        false,
+                        true,
                     );
                     if let Some((ic, w)) = ink {
                         // 3. An outline is an edge, not a wire: the shape's own colour gone dark, stated on the shadow
@@ -5591,6 +5637,49 @@ mod tests {
     }
 
     #[test]
+    fn a_moving_shape_carries_its_brushwork() {
+        const DX: usize = 24;
+        const DY: usize = 12;
+        fn moving(r: &mut Rec, t: f64, _lt: f64) {
+            r.boil("subject");
+            let mut pts = ell_pts(900.0 + DX as f64 * t, 520.0 + DY as f64 * t, 220.0, 160.0, 16, 0.0);
+            for q in &mut pts {
+                *q = q.map(f64::round);
+            }
+            r.paint("subject", &pts, wash(rgb(0xB5652F)));
+        }
+        let _style = styled(Style { cast: &["subject"], ..Style::DEFAULT });
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+        }
+        let film = Film::new("moving", 2.0, vec![Shot::new(0.0, "moving", moving)], "/nonexistent/moving/film");
+        let a = paint_frame_colour(&film, 0.0, 1);
+        let b = paint_frame_colour(&film, 1.0, 1);
+        // Follow each pixel well inside the shape, where the same strokes should still lie over the block-in.
+        // With both lattices on the shape the largest channel difference is 0.0016 (mean 0.00008). Anchoring just
+        // the block-in to the canvas raises it to 0.031 (mean 0.00026).
+        let (mut largest, mut sum, mut channels) = (0.0f32, 0.0f64, 0u32);
+        for y in -160..=160 {
+            for x in -220..=220 {
+                if (x as f32 / (0.7 * 220.0)).powi(2) + (y as f32 / (0.7 * 160.0)).powi(2) >= 1.0 {
+                    continue;
+                }
+                let i = (520 + y) as usize * WI + (900 + x) as usize;
+                let j = i + DY * WI + DX;
+                for k in 0..3 {
+                    let d = (a[i][k] - b[j][k]).abs();
+                    largest = largest.max(d);
+                    sum += f64::from(d);
+                    channels += 1;
+                }
+            }
+        }
+        let mean = sum / f64::from(channels);
+        eprintln!("translated shape: largest channel difference {largest:.8}, mean {mean:.8}");
+        assert!(largest < 0.005, "moving the shape changed an interior channel by {largest:.8} (mean {mean:.8})");
+    }
+
+    #[test]
     fn a_shape_reaching_far_off_canvas_is_still_painted_where_it_shows() {
         // An iris wedge / whip streak: its centroid is thousands of pixels off screen, its visible part is not.
         let pts = vec![[300.0, 200.0], [700.0, 260.0], [4300.0, 2000.0], [-3000.0, 3800.0]];
@@ -5760,8 +5849,10 @@ mod tests {
 
     #[test]
     fn a_new_canvas_paints_as_it_always_has() {
-        // `Painting::new` stays 1920 x 1080 on its toned ground, and its strokes, light and frames are byte for
-        // byte what they were before paintings had a size of their own (fingerprints taken on 0.5.0).
+        // `Painting::new` stays 1920 x 1080 on its toned ground. The ground and strokes, lit, keep their 0.5.0
+        // fingerprints. Only the dusk frame has a new one: its shapes are blocked in and have lost their cut-in
+        // band, and its owl no longer throws an automatic shadow. (These are Linux x86_64 values, taken by CI; on
+        // macOS a few float functions round differently and this test fails on every commit.)
         let (ground, painted) = {
             let _style = styled(Style::DEFAULT);
             ZOOM.with(|z| z.set(1.0));
@@ -5779,7 +5870,21 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0x56A9_D30A_F46D_89CA));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0xC4B6_86E8_F4AE_F5D5));
+    }
+
+    #[test]
+    fn a_primed_canvas_shows_its_ground_where_nothing_is_painted() {
+        fn owl(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("owl");
+            r.paint("owl", &ell_pts(960.0, 540.0, 120.0, 90.0, 24, 0.0), wash(rgb(0xB5652F)));
+        }
+        let ground = rgb(0xd8cfc0);
+        let _style = styled(Style { cast: &["owl"], ground: Some(ground), ..Style::DEFAULT });
+        let film = Film::new("owl", 1.0, vec![Shot::new(0.0, "owl", owl)], "/nonexistent/owl/film");
+        let colour = paint_frame_colour(&film, 0.0, 1);
+        assert_eq!(colour[100 * WI + 100], rgb01(ground));
+        assert_ne!(colour[540 * WI + 960], rgb01(ground));
     }
 
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];

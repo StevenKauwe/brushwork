@@ -13,7 +13,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, Document, HtmlCanvasElement, HtmlElement, ImageData, MessageEvent, PointerEvent, Worker, WorkerOptions, WorkerType};
 
-use crate::scene::{self, FROM, Kind, LIGHTS, PALETTE, Shape};
+use crate::scene::{self, FROM, Kind, LIGHTS, LINEN, PALETTE, Shape};
 use crate::stabilize;
 
 struct App {
@@ -56,7 +56,7 @@ fn el(doc: &Document, id: &str) -> Option<HtmlElement> {
 
 impl App {
     fn draw_flat(&self) {
-        self.ctx.set_fill_style_str("#d8cfc0");
+        self.ctx.set_fill_style_str(&format!("#{LINEN:06x}"));
         self.ctx.fill_rect(0.0, 0.0, self.w as f64, self.h as f64);
         // the shape being drawn, calmed as it will be kept (its end stays on the pen)
         let live = self.drawing.as_ref().map(|d| stabilize::path(d, self.unit(), false));
@@ -225,7 +225,7 @@ pub fn app_start() -> Result<(), JsValue> {
         drawing: None,
         col: rgb(PALETTE[3]),
         subject: true,
-        outline: true,
+        outline: false,
         kind: Kind::Plain,
         light: scene::Light::default(),
         seed: 1,
@@ -324,7 +324,7 @@ pub fn app_start() -> Result<(), JsValue> {
         }
     }
     set_pressed(&doc, "subject", true);
-    set_pressed(&doc, "outline", true);
+    set_pressed(&doc, "outline", false);
     click(&doc, "subject", &app, |a| {
         a.subject = !a.subject;
         set_pressed(&a.doc, "subject", a.subject);
@@ -444,7 +444,8 @@ pub fn app_start() -> Result<(), JsValue> {
             let n = d.len();
             let area = (0..n).map(|i| d[i][0] * d[(i + 1) % n][1] - d[(i + 1) % n][0] * d[i][1]).sum::<f64>().abs() / 2.0;
             if n >= 3 && area > 30.0 {
-                a.shapes.push(Shape { col: a.col, subject: a.subject && a.kind == Kind::Plain, outline: a.outline, kind: a.kind, pts: d });
+                let id = a.shapes.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+                a.shapes.push(Shape { col: a.col, subject: a.subject && a.kind == Kind::Plain, outline: a.outline, kind: a.kind, id, pts: d });
                 a.fresh = false;
                 a.show_painted = false;
                 a.status("Draw more shapes, or Paint.", None);
