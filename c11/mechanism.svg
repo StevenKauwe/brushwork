@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520" font-family="Georgia, 'Times New Roman', serif">
+  <rect width="900" height="520" fill="#f3ead6"/>
+  <text x="30" y="40" font-size="24" fill="#36240f">Why the paint broke into squares (paintings-C11)</text>
+  <text x="30" y="64" font-size="14" fill="#36240f" font-style="italic">a flat brush seen from above, dragged left to right; the noise that decides where it skips</text>
+
+  <!-- left: today -->
+  <text x="40" y="104" font-size="17" fill="#36240f">today: one noise row per bristle</text>
+  <g transform="translate(40,120)" stroke="#36240f" stroke-width="1" fill="none">
+    <!-- bristle lanes -->
+    <g fill="#36240f" fill-opacity="0.75" stroke="none">
+      <rect x="0" y="0" width="60" height="40"/><rect x="100" y="0" width="80" height="40"/><rect x="260" y="0" width="60" height="40"/><rect x="360" y="0" width="20" height="40"/>
+      <rect x="0" y="40" width="140" height="40"/><rect x="200" y="40" width="40" height="40"/><rect x="300" y="40" width="80" height="40"/>
+      <rect x="40" y="80" width="40" height="40"/><rect x="120" y="80" width="140" height="40"/><rect x="320" y="80" width="40" height="40"/>
+      <rect x="0" y="120" width="100" height="40"/><rect x="180" y="120" width="40" height="40"/><rect x="260" y="120" width="120" height="40"/>
+      <rect x="20" y="160" width="60" height="40"/><rect x="140" y="160" width="100" height="40"/><rect x="300" y="160" width="40" height="40"/>
+    </g>
+    <rect x="0" y="0" width="380" height="200"/>
+    <g stroke-dasharray="3 3" stroke-opacity="0.6">
+      <line x1="0" y1="40" x2="380" y2="40"/><line x1="0" y1="80" x2="380" y2="80"/><line x1="0" y1="120" x2="380" y2="120"/><line x1="0" y1="160" x2="380" y2="160"/>
+    </g>
+    <text x="388" y="26" font-size="12" fill="#36240f" stroke="none">bristle b</text>
+    <text x="388" y="66" font-size="12" fill="#36240f" stroke="none">b + 1</text>
+    <path d="M0 214 L20 214 M0 209 L0 219 M20 209 L20 219"/>
+    <text x="26" y="218" font-size="12" fill="#36240f" stroke="none">~5 px along</text>
+    <path d="M-12 0 L-12 40 M-17 0 L-7 0 M-17 40 L-7 40"/>
+    <text x="-34" y="26" font-size="12" fill="#36240f" stroke="none" transform="rotate(-90 -24 22)">4.5 px</text>
+  </g>
+  <text x="40" y="360" font-size="13" fill="#36240f">noise(u / 5, b · 3.7): each bristle reads its own row,</text>
+  <text x="40" y="378" font-size="13" fill="#36240f">so a hole stops dead at the bristle's side,</text>
+  <text x="40" y="396" font-size="13" fill="#36240f">and each tip ends at its own step (dry_at per bristle).</text>
+  <text x="40" y="420" font-size="14" fill="#a33d24" font-style="italic">square holes, stair-stepped ends: "digital camo"</text>
+
+  <!-- right: fix -->
+  <text x="480" y="104" font-size="17" fill="#36240f">fix: one field across the whole brush</text>
+  <g transform="translate(480,120)" stroke="#36240f" stroke-width="1" fill="none">
+    <g fill="#36240f" fill-opacity="0.75" stroke="none">
+      <path d="M0 0 H70 C80 14 90 30 120 36 C150 40 160 18 175 0 H260 C268 20 300 40 330 44 C350 46 370 30 380 24 V60 C350 70 320 84 300 96 C270 112 240 96 215 78 C190 62 150 70 130 86 C110 100 70 110 40 96 C20 86 8 64 0 60 Z"/>
+      <path d="M0 130 C30 120 70 128 100 140 C130 152 170 150 200 136 C230 122 270 126 300 142 C330 158 360 160 380 150 V200 H330 C310 186 280 180 250 190 C220 200 180 200 160 200 H60 C40 186 20 176 0 176 Z"/>
+    </g>
+    <rect x="0" y="0" width="380" height="200"/>
+    <g stroke-dasharray="3 3" stroke-opacity="0.35">
+      <line x1="0" y1="40" x2="380" y2="40"/><line x1="0" y1="80" x2="380" y2="80"/><line x1="0" y1="120" x2="380" y2="120"/><line x1="0" y1="160" x2="380" y2="160"/>
+    </g>
+  </g>
+  <text x="480" y="360" font-size="13" fill="#36240f">noise(u / 5, across): lanes are lattice lines, not walls,</text>
+  <text x="480" y="378" font-size="13" fill="#36240f">so holes run on smoothly from bristle to bristle;</text>
+  <text x="480" y="396" font-size="13" fill="#36240f">tips blend into the next bristle's (always, not only wet);</text>
+  <text x="480" y="414" font-size="13" fill="#36240f">a threshold on a steep field fades over >= 1.5 px.</text>
+  <text x="480" y="440" font-size="14" fill="#a33d24" font-style="italic">still broken: same coverage, same spread</text>
+  <line x1="450" y1="90" x2="450" y2="470" stroke="#36240f" stroke-opacity="0.4"/>
+  <text x="30" y="500" font-size="12" fill="#36240f" font-style="italic">engine-c11 · crates/brushwork/src/lib.rs Painting::stroke (skip S, knife K, tooth T, tips)</text>
+</svg>
