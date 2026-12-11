@@ -397,6 +397,50 @@ fn field<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Field>, D:
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ColorPlace {
+    pub at: [f32; 2],
+    pub colors: Vec<(Color, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ColorsBy {
+    pub reach: f32,
+    #[serde(deserialize_with = "color_places")]
+    pub places: Vec<ColorPlace>,
+}
+
+// Require named fields even inside a flattened generator. Serde structs otherwise
+// also accept positional arrays, such as [30, []] in place of a colour plan.
+fn object_fields<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D, expected: &'static str) -> Result<T, D::Error> {
+    struct Object<T>(&'static str, std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Object<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_map(Object(expected, std::marker::PhantomData))
+}
+
+fn color_places<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ColorPlace>, D::Error> {
+    fn place<'de, D: Deserializer<'de>>(de: D) -> Result<ColorPlace, D::Error> {
+        object_fields(de, "a place object")
+    }
+    #[derive(Deserialize)]
+    struct Place(#[serde(deserialize_with = "place")] ColorPlace);
+    Ok(Vec::<Place>::deserialize(deserializer)?.into_iter().map(|p| p.0).collect())
+}
+
+fn colors_by<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<ColorsBy>, D::Error> {
+    object_fields(deserializer, "a colors_by object").map(Some)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Generator {
     pub seed: u32,
     pub region: RegionRef,
@@ -406,6 +450,8 @@ pub(crate) struct Generator {
     pub color: Option<Color>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub colors: Option<Vec<(Color, f64)>>,
+    #[serde(default, deserialize_with = "colors_by", skip_serializing_if = "Option::is_none")]
+    pub colors_by: Option<ColorsBy>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alt: Option<Color>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -484,17 +530,7 @@ pub(crate) struct Clump {
 }
 
 fn clump<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Clump>, D::Error> {
-    struct ClumpObject;
-    impl<'de> de::Visitor<'de> for ClumpObject {
-        type Value = Clump;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a clump object")
-        }
-        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Clump, A::Error> {
-            Clump::deserialize(de::value::MapAccessDeserializer::new(map))
-        }
-    }
-    deserializer.deserialize_map(ClumpObject).map(Some)
+    object_fields(deserializer, "a clump object").map(Some)
 }
 
 fn aspect() -> [f32; 2] {

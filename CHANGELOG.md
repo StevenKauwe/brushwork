@@ -4,6 +4,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `colors_by` on fill and scatter: each touch picks from the weighted colour lists of nearby
+  places, so one generator can follow a colour plan across a form.
 - impression: `compare --profile <handling.json>` uses the profile's `view_deg` unless `--view-deg` overrides it.
 - brushwork-program: `clump.coverage` sets the share of the canvas inside clumps (0.05-0.95; absent keeps
   today's half), so a scatter can gather into a few sparse patches.

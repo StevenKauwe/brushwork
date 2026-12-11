@@ -8,7 +8,7 @@ use crate::{
     color::weights,
     expand::{Names, stroke_limit},
     region::Polygon,
-    schema::{Clump, Edge, FieldSource, Fill, Generator, Outline, Scatter},
+    schema::{Clump, Color, Edge, FieldSource, Fill, Generator, Outline, Scatter},
 };
 
 const MAX_CELLS: u128 = 4_000_000;
@@ -195,23 +195,98 @@ fn aligned(axis: [f64; 2], previous: [f64; 2]) -> [f64; 2] {
     if axis[0] * previous[0] + axis[1] * previous[1] < 0. { axis.map(|v| -v) } else { axis }
 }
 
-fn colors(g: &Generator, names: &mut Names<'_>, path: &str) -> Result<Vec<(f64, [f32; 3])>, Error> {
-    match (&g.color, &g.colors) {
-        (Some(c), None) => Ok(vec![(1., names.colors.color(c, &format!("{path}.color"))?)]),
-        (None, Some(entries)) => {
-            let path = format!("{path}.colors");
-            let (scale, _) = weights(entries, &path)?;
-            let mut cumulative = 0.;
-            entries
-                .iter()
-                .enumerate()
-                .map(|(i, (c, w))| {
-                    cumulative += w / scale;
-                    Ok((cumulative, names.colors.color(c, &format!("{path}[{i}][0]"))?))
-                })
-                .collect()
+struct WeightedColors(Vec<(f64, [f32; 3])>);
+
+impl WeightedColors {
+    fn new(entries: &[(Color, f64)], names: &mut Names<'_>, path: &str) -> Result<Self, Error> {
+        let (scale, _) = weights(entries, path)?;
+        let mut end = 0.;
+        let mut colors = Vec::with_capacity(entries.len());
+        for (i, (color, weight)) in entries.iter().enumerate() {
+            end += weight / scale;
+            colors.push((end, names.colors.color(color, &format!("{path}[{i}][0]"))?));
         }
-        _ => Err(Error::at(&format!("{path}.colors"), "supply exactly one of color and colors")),
+        Ok(Self(colors))
+    }
+
+    fn pick(&self, unit: f64) -> [f32; 3] {
+        let (last, preceding) = self.0.split_last().expect("validated nonempty colors");
+        let pick = unit * last.0;
+        self.0[preceding.partition_point(|(end, _)| *end <= pick)].1
+    }
+}
+
+struct Place {
+    at: [f64; 2],
+    colors: WeightedColors,
+    end: f64,
+}
+
+// |p-a|² - |p-b|², factored so a shared axis cancels even very far from the places.
+fn distance_difference([x, y]: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * ((x - a[0]) + (x - b[0])) + (b[1] - a[1]) * ((y - a[1]) + (y - b[1]))
+}
+
+fn place_weights(places: &mut [Place], center: [f64; 2], reach_squared: f64) -> f64 {
+    let mut nearest = places[0].at;
+    for place in &places[1..] {
+        if distance_difference(center, place.at, nearest) < 0. {
+            nearest = place.at;
+        }
+    }
+    let mut total = 0.;
+    for place in places {
+        let delta = distance_difference(center, place.at, nearest).max(0.);
+        total += (-delta / reach_squared).exp();
+        place.end = total;
+    }
+    total
+}
+
+enum GeneratorColors {
+    Fixed(WeightedColors),
+    ByPlace { reach_squared: f64, places: Vec<Place> },
+}
+
+impl GeneratorColors {
+    fn new(g: &Generator, names: &mut Names<'_>, path: &str) -> Result<Self, Error> {
+        match (&g.color, &g.colors, &g.colors_by) {
+            (Some(c), None, None) => Ok(Self::Fixed(WeightedColors(vec![(1., names.colors.color(c, &format!("{path}.color"))?)]))),
+            (None, Some(entries), None) => Ok(Self::Fixed(WeightedColors::new(entries, names, &format!("{path}.colors"))?)),
+            (None, None, Some(plan)) => {
+                let path = format!("{path}.colors_by");
+                check_number(plan.reach, plan.reach > 0., &format!("{path}.reach"), "reach must be finite and positive")?;
+                if plan.places.is_empty() {
+                    return Err(Error::at(&format!("{path}.places"), "expected at least one place"));
+                }
+                let mut places = Vec::with_capacity(plan.places.len());
+                for (i, place) in plan.places.iter().enumerate() {
+                    let path = format!("{path}.places[{i}]");
+                    if !place.at.iter().all(|v| v.is_finite()) {
+                        return Err(Error::at(&format!("{path}.at"), "coordinates must be finite"));
+                    }
+                    let colors = WeightedColors::new(&place.colors, names, &format!("{path}.colors"))?;
+                    places.push(Place { at: place.at.map(f64::from), colors, end: 0. });
+                }
+                Ok(Self::ByPlace { reach_squared: f64::from(plan.reach).powi(2), places })
+            }
+            _ => Err(Error::at(&format!("{path}.colors"), "supply exactly one of color, colors and colors_by")),
+        }
+    }
+
+    fn pick(&mut self, center: [f64; 2], unit: f64) -> [f32; 3] {
+        match self {
+            Self::Fixed(colors) => colors.pick(unit),
+            Self::ByPlace { reach_squared, places } => {
+                let total = place_weights(places, center, *reach_squared);
+                let pick = unit * total;
+                let i = places.partition_point(|p| p.end <= pick);
+                let start = if i == 0 { 0. } else { places[i - 1].end };
+                // Each place occupies one interval in the concatenated colour list.
+                // Reuse the same pick at its relative position within that interval.
+                places[i].colors.pick((pick - start) / (places[i].end - start))
+            }
+        }
     }
 }
 
@@ -372,8 +447,7 @@ impl Layout<'_> {
         let polygon = Polygon::new(&region);
         let kept_edge = matches!(self, Self::Fill(f) if f.edge == Edge::Kept);
         let clip = g.clip.unwrap_or(kept_edge).then_some(&region);
-        let colors = colors(g, names, path)?;
-        let color_total = colors.last().expect("validated nonempty colors").0;
+        let mut colors = GeneratorColors::new(g, names, path)?;
         let alt = g.alt.as_ref().map(|c| names.colors.color(c, &format!("{path}.alt"))).transpose()?;
         let direction = Direction::new(g, &region.points, path)?;
         check_number(g.angle_jitter, g.angle_jitter >= 0., &format!("{path}.angle_jitter"), "angle_jitter must be nonnegative")?;
@@ -459,8 +533,7 @@ impl Layout<'_> {
                 if !points.iter().flatten().all(|v| v.is_finite()) {
                     return Err(Error::at(path, "generated path exceeds finite canvas coordinates"));
                 }
-                let pick = unit(7) * color_total;
-                let color = colors[colors.partition_point(|(end, _)| *end <= pick)].1;
+                let color = colors.pick(center, unit(7));
                 let stroke = Brushstroke {
                     seed: h(g.seed, i, j, 0),
                     path: points,
@@ -477,5 +550,38 @@ impl Layout<'_> {
         kept.sort_unstable_by_key(|(order, _)| *order);
         out.extend(kept.into_iter().map(|(_, stroke)| stroke));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collinear_place_weights_depend_only_on_height() {
+        let heights = [-30., 4., 39.];
+        let mut places = heights.map(|y| Place { at: [13., y], colors: WeightedColors(vec![(1., [0.; 3])]), end: 0. });
+        for y in [-100., -30., -13., 4., 21.5, 100.] {
+            let vertical = heights.map(|at| (-((y - at) / 30_f64).powi(2)).exp());
+            let expected = vertical.map(|w| w / vertical.iter().sum::<f64>());
+            let mut weights_at = |x| {
+                let total = place_weights(&mut places, [x, y], 30_f64.powi(2));
+                let mut start = 0.;
+                places.each_ref().map(|p| {
+                    let weight = (p.end - start) / total;
+                    start = p.end;
+                    weight
+                })
+            };
+            let on_line = weights_at(13.);
+            for (a, b) in on_line.into_iter().zip(expected) {
+                assert!((a - b).abs() <= 1e-12);
+            }
+            for x in [-487., 1e30] {
+                for (a, b) in weights_at(x).into_iter().zip(on_line) {
+                    assert!((a - b).abs() <= 1e-12, "at y={y}: weight {a} at x={x}, {b} on the line");
+                }
+            }
+        }
     }
 }
