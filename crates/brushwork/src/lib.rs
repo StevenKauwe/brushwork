@@ -181,6 +181,8 @@ const STEADY_PICKUP: f32 = 0.18;
 const BODY: f32 = 0.4;
 /// How many of a brush's bristles carry its second colour unless a stroke says otherwise.
 pub const ALT_SHARE: f32 = 0.22;
+/// How far, in brush widths, a fully wet touch's sides feather out into fully open paint.
+pub const MELT: f32 = 0.35;
 /// How much extra pigment a wash leaves along its edge (see `Mask::composite`).
 const EDGE_DEPOSIT: f64 = 2.5;
 
@@ -354,6 +356,8 @@ pub struct Stroke {
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
     /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
     /// the sweep, so its joints do not show. Needs `keep_wet`.
+    /// Into open paint the touch's sides also melt: they feather outward by up to `MELT` brush widths at `wet` 1,
+    /// mixing more with the paint there toward the edge.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -747,7 +751,11 @@ impl Painting {
         // the footprint can be. The footprint is never wider than half_max either side of its (bent) centre line
         // (taper <= 1, the ragged-side noise < 1), and never longer than len, so a pixel outside those bounds would
         // fail the exact tests below anyway; the bounds carry a pixel of margin so rounding can't cut a pixel off.
-        let half_max = s.width * 0.53 * (1.0 + 1e-4) + 1e-3;
+        let melt = if s.wet > 0.0 && self.open.is_some() { s.wet * MELT * s.width } else { 0.0 };
+        let mut half_max = s.width * 0.53 * (1.0 + 1e-4) + 1e-3;
+        if melt > 0.0 {
+            half_max += melt;
+        }
         let (slant_k, slant_c) = ((hf(id, 991) - 0.5) * 1.7, (hf(id, 992) - 0.5) * 0.25);
         let ridge_k = if self.fast_photo { STYLE[Band::Mid as usize].ridge } else { recipe().ridge };
         let size_k = (s.width / z / 40.0).clamp(0.3, 1.5);
@@ -936,21 +944,36 @@ impl Painting {
                 };
                 let u = u + s.along;
                 let half = s.width / 2.0 * taper * (0.94 + 0.12 * noise(u / (9.0 * z), 0.0, id));
-                if v.abs() > half {
-                    continue;
-                }
+                let i = y as usize * width + x as usize;
+                let m_px = if melt > 0.0 {
+                    // A later piece feathers into the paint from before the sweep's first touch here.
+                    let ((open, opened_by), before_sweep) = wet_paint.as_ref().expect("a wet stroke needs Painting::keep_wet first");
+                    let openness = if sweep_tag == Some(opened_by[i]) { before_sweep[i][3] } else { open[i] };
+                    melt * openness
+                } else {
+                    0.0
+                };
+                let side = if m_px > 0.0 {
+                    if v.abs() > half + m_px {
+                        continue;
+                    }
+                    smooth(-m_px, edge_soft, half - v.abs())
+                } else {
+                    if v.abs() > half {
+                        continue;
+                    }
+                    smooth(0.0, edge_soft, half - v.abs())
+                };
                 // (each bristle reads the noise at its own phase: sharing the lattice lined every bristle's skips up in
                 // columns, a fine vertical grain across the stroke; outside the dry zone the first factor is exactly
                 // 0, and so is skip, so the noise isn't needed there)
                 let dry_k = smooth(dry_at - (0.18f32).min(2.5 * s.width / whole_len), dry_at, whole);
                 let skip = if dry_k == 0.0 { 0.0 } else { dry_k * (0.35 + 0.65 * noise(u / (5.0 * z) + 37.0 * r3, b as f32 * 3.7, id ^ 9)) };
-                let side = smooth(0.0, edge_soft, half - v.abs());
                 let mut a = landed * side * (1.0 - smooth(0.45, 0.8, skip)) * lift_k;
                 if s.tool == Tool::Knife {
                     a *= smooth(0.25, 0.45, noise(u / (7.0 * z), v / (2.5 * z), id ^ 77) + 0.35 * (1.0 - whole));
                 }
                 a *= m_k;
-                let i = y as usize * width + x as usize;
                 if s.tooth > 0.0 {
                     let (xf, yf) = ((x as usize + self.origin[0]) as f32, (y as usize + self.origin[1]) as f32);
                     let g = grain(xf, yf);
@@ -998,7 +1021,11 @@ impl Painting {
                 });
                 if s.wet > 0.0 {
                     let [r, g, b, openness] = mix_from.expect("a wet stroke needs Painting::keep_wet first");
-                    let m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
+                    let mut m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
+                    if m_px > 0.0 {
+                        let t = ((v.abs() - (half - edge_soft)) / (edge_soft + m_px)).clamp(0.0, 1.0);
+                        m += (0.9 - m).max(0.0) * t;
+                    }
                     if m > 0.004 {
                         c = km_mix(c, [r, g, b], m);
                     }
@@ -1441,6 +1468,8 @@ struct Light {
     /// The paint shadows are mixed down with: the palette's colour nearest the ambient light's, among its darks
     /// (or a deep mix of the ambient light's colour).
     pigment: [f32; 3],
+    /// The ambient light's colour (0-1): what a frame's cast shadows and the shadow sides of its forms turn towards.
+    ambient: [f32; 3],
 }
 /// A plain light from the upper left (what every frame had before lighting could be declared).
 const PLAIN_LIGHT: Lighting =
@@ -1473,6 +1502,7 @@ impl Light {
             strength: l.strength.clamp(0.0, 1.0) as f32,
             haze: l.haze.clamp(0.0, 1.0) as f32,
             pigment,
+            ambient,
         }
     }
     /// Towards the key light from `q`.
@@ -1508,10 +1538,15 @@ impl Light {
         let l = lum3(m).max(1e-4);
         m.map(|x| (x * target / l).clamp(0.0, 1.0))
     }
-    /// What a shadow glaze of `depth` does to paint that is there: `(pigment, mix, step)` for `shade_paint`.
+    /// What a shadow glaze of `depth` does to paint that is there: `(pigment, mix, step)` for `shade_paint`. A cast
+    /// shadow is glazed in the ambient light's hue at the shadow pigment's value, so it takes the colour of the light
+    /// that fills it: cool under a blue sky, violet at sunset. (When the palette's only dark was grey, the old 0.16
+    /// mix used that same grey whatever the ambient.)
     fn glaze_of(&self, depth: f32) -> ([f32; 3], f32, f32) {
         let depth = depth.clamp(0.0, 1.0);
-        (self.pigment, 0.16 * depth, depth * self.strength * 0.58)
+        let k = lum3(self.pigment) / lum3(self.ambient).max(1e-3);
+        let tint = self.ambient.map(|a| (a * k).clamp(0.0, 1.0));
+        (tint, 0.40 * depth, depth * self.strength * 0.58)
     }
 }
 
@@ -2256,6 +2291,21 @@ fn paint_form_band(
             let lifted = shifted(out, 1.0 + 0.6 * sc.l.strength, 6.0 * (key[0] - key[2]));
             let warm = shifted(out, 1.22, 0.8);
             out = std::array::from_fn(|i| out[i] + (lifted[i] - out[i]) * edge + (warm[i] - out[i]) * 0.7 * bounce);
+            // And it turns in temperature: its lit side towards the key light's hue, its shadow side towards the
+            // ambient light's, each scaled to the paint's own value within the RGB range. Darks keep their colour.
+            // (As per-channel factors, a sunset haystack's shadow side went pink and near-black boats electric blue.)
+            // A small form, far off or a sliver, is one note of colour: it does not turn (a distant boat's shadow
+            // side went violet).
+            let v = lum3(out);
+            let at_value = |h: [f32; 3]| {
+                let k = v / lum3(h).max(1e-3);
+                h.map(|x| (x * k).clamp(0.0, 1.0))
+            };
+            let (key_hue, ambient_hue) = (at_value(sc.l.key), at_value(sc.l.ambient));
+            let side = (form_k * across).clamp(-1.0, 1.0);
+            let t = 0.45 * smooth(0.12, 0.35, v) * smooth(30.0 * z, 90.0 * z, thick);
+            let (lit, shade) = (0.5 * t * smooth(0.0, -0.8, side), t * smooth(0.0, 0.8, side));
+            out = std::array::from_fn(|i| out[i] + (key_hue[i] - out[i]) * lit + (ambient_hue[i] - out[i]) * shade);
         }
         out
     };
@@ -2337,8 +2387,11 @@ fn paint_form_band(
         // a rectangle of another colour. The jumps used to be up to 0.06 in red and blue each way, which turned a
         // dull purple plane into a quilt of brown and blue blocks.) A light source's paint is clean and even.
         let even = 1.0 - 0.75 * mode.clean;
-        let k = 1.0 + (0.07 * field(0xB0) + 0.05 * (hf(id, 4) - 0.5) * (0.3 + 0.7 * lively)) * even;
-        let warm = (0.8 * field(0xB1) + 0.5 * (hf(id, 8) - 0.5) * (0.25 + 0.75 * lively)) * even;
+        // A frame breaks its colour more boldly, as Monet's water and skies do: 2.5 times as much, the warmth less in
+        // the darks (a red-blue swing on navy is a mauve patch).
+        let (broken, broken_warm) = if layered { (2.5, 2.5 * smooth(0.04, 0.35, lum3(col))) } else { (1.0, 1.0) };
+        let k = 1.0 + (0.07 * field(0xB0) + 0.05 * (hf(id, 4) - 0.5) * (0.3 + 0.7 * lively)) * even * broken;
+        let warm = (0.8 * field(0xB1) + 0.5 * (hf(id, 8) - 0.5) * (0.25 + 0.75 * lively)) * even * broken_warm;
         // which side of the form this stroke is on
         let lit_col = lit_at(q);
         // Wet into wet. Near its edge a stroke works in the wet paint it meets there: where the two colours are
@@ -2729,6 +2782,8 @@ pub struct Sweep<'a> {
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
     /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
     /// the sweep, so its joints do not show. Needs `keep_wet`.
+    /// Into open paint the touch's sides also melt: they feather outward by up to `MELT` brush widths at `wet` 1,
+    /// mixing more with the paint there toward the edge.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -2935,9 +2990,9 @@ fn axis_of(pts: &[[f32; 2]]) -> f32 {
 
 /// A cast shadow, the way a painter indicates one: not a patch of dark paint, but a glaze over what it falls on.
 /// `pts` is where it falls; `caster` (if known) what casts it. Its colour is derived from what it falls on and the
-/// scene's light: at every point the paint it falls on is taken down by its own shadow colour (`shade_paint`: a touch
-/// of the palette's shadow colour worked in, a value step as deep as the light is strong, `depth` 1 for a full
-/// shadow), so each colour under it stays itself, darker and cooler. (One glaze colour averaged over everything
+/// scene's light: at every point the paint it falls on is taken down by its own shadow colour (`shade_paint`: the
+/// ambient light's hue worked in, see `Light::glaze_of`, and a value step as deep as the light is strong, `depth` 1
+/// for a full shadow), so each colour under it stays itself, darker and in the colour of the light that fills it. (One glaze colour averaged over everything
 /// under it turned a cream belly blue where the shadow also covered the sky.) Its edge is crisp where it leaves the caster and softens with distance
 /// from it (the penumbra); `soft` (0 to 1) softens it all over (a form shadow's edges are lost).
 fn paint_cast_shadow(p: &mut Painting, pts: &[[f32; 2]], caster: Option<&[[f32; 2]]>, depth: f32, soft: f32, id: u32) {
@@ -3306,7 +3361,8 @@ pub fn paint_frame_in(film: &Film, t: f64, seed: u32, origin: [usize; 2], size: 
 
 /// [`paint_frame_in`], shown as it is painted: `reveal(k, rgb)` gets the rectangle, lit, as it stands after the
 /// k-th of `steps` even steps through the frame's shapes (k = 1 .. steps - 1; their order is the painter's, back to
-/// front), and the finished rectangle is returned, exactly `paint_frame_in`'s.
+/// front). Paint laid by the observer in `begin` or `after` is included in the step ending there. With no observer
+/// the finished rectangle is exactly `paint_frame_in`'s.
 pub fn paint_frame_revealed(
     film: &Film,
     t: f64,
@@ -3314,14 +3370,15 @@ pub fn paint_frame_revealed(
     origin: [usize; 2],
     size: [usize; 2],
     steps: usize,
+    observer: Option<&mut dyn PaintObserver>,
     reveal: &mut dyn FnMut(usize, &[u8]),
 ) -> Vec<u8> {
     let record = backend() == Backend::Gpu && cfg!(not(target_arch = "wasm32"));
-    let mut observer = FrameReveal::new(origin, size, steps, reveal);
-    let mut p = observer.plan(film, t, seed, record);
+    let mut frame = FrameReveal::new(origin, size, steps, observer, reveal);
+    let mut p = frame.plan(film, t, seed, record);
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
     if let Some(r) = &p.rec {
-        for (i, count) in observer.command_counts.into_iter().enumerate() {
+        for (i, count) in frame.command_counts.into_iter().enumerate() {
             (p.col, p.thick) = gpu::render(&r.first(count));
             reveal(i + 1, &p.lit_in(origin, size));
         }
@@ -3385,12 +3442,13 @@ pub async fn paint_frame_async_revealed(
     origin: [usize; 2],
     size: [usize; 2],
     steps: usize,
+    observer: Option<&mut dyn PaintObserver>,
     reveal: &mut dyn FnMut(usize, &[u8]),
 ) -> Result<Vec<u8>, String> {
-    let mut observer = FrameReveal::new(origin, size, steps, reveal);
-    let mut p = observer.plan(film, t, seed, backend() == Backend::Gpu);
+    let mut frame = FrameReveal::new(origin, size, steps, observer, reveal);
+    let mut p = frame.plan(film, t, seed, backend() == Backend::Gpu);
     if let Some(r) = p.rec.take() {
-        for (i, count) in observer.command_counts.into_iter().enumerate() {
+        for (i, count) in frame.command_counts.into_iter().enumerate() {
             (p.col, p.thick) = gpu::render_async(&r.first(count)).await?;
             reveal(i + 1, &p.lit_in(origin, size));
         }
@@ -3399,21 +3457,28 @@ pub async fn paint_frame_async_revealed(
     Ok(p.lit_in(origin, size))
 }
 
-struct FrameReveal<'a> {
+struct FrameReveal<'observer, 'reveal> {
     items: usize,
     painted: usize,
     origin: [usize; 2],
     size: [usize; 2],
     steps: usize,
     next: usize,
-    reveal: &'a mut dyn FnMut(usize, &[u8]),
+    inner: Option<&'observer mut dyn PaintObserver>,
+    reveal: &'reveal mut dyn FnMut(usize, &[u8]),
     /// GPU command count at each step, in reveal order.
     command_counts: Vec<usize>,
 }
 
-impl<'a> FrameReveal<'a> {
-    fn new(origin: [usize; 2], size: [usize; 2], steps: usize, reveal: &'a mut dyn FnMut(usize, &[u8])) -> Self {
-        Self { items: 0, painted: 0, origin, size, steps, next: 1, reveal, command_counts: Vec::new() }
+impl<'observer, 'reveal> FrameReveal<'observer, 'reveal> {
+    fn new(
+        origin: [usize; 2],
+        size: [usize; 2],
+        steps: usize,
+        inner: Option<&'observer mut dyn PaintObserver>,
+        reveal: &'reveal mut dyn FnMut(usize, &[u8]),
+    ) -> Self {
+        Self { items: 0, painted: 0, origin, size, steps, next: 1, inner, reveal, command_counts: Vec::new() }
     }
 
     fn plan(&mut self, film: &Film, t: f64, seed: u32, record: bool) -> Painting {
@@ -3440,13 +3505,28 @@ impl<'a> FrameReveal<'a> {
     }
 }
 
-impl PaintObserver for FrameReveal<'_> {
+impl PaintObserver for FrameReveal<'_, '_> {
     fn begin(&mut self, p: &mut Painting) {
-        // A short or empty frame can have steps ending on the bare ground.
+        if let Some(inner) = &mut self.inner {
+            inner.begin(p);
+        }
+        // A short or empty frame can have steps ending before the first shape.
         self.show_steps(p);
     }
-    fn before(&mut self, _p: &Painting, _item: &Item) {}
-    fn after(&mut self, p: &mut Painting, _item: &Item) {
+    fn prepare(&mut self, p: &mut Painting, item: &Item) {
+        if let Some(inner) = &mut self.inner {
+            inner.prepare(p, item);
+        }
+    }
+    fn before(&mut self, p: &Painting, item: &Item) {
+        if let Some(inner) = &mut self.inner {
+            inner.before(p, item);
+        }
+    }
+    fn after(&mut self, p: &mut Painting, item: &Item) {
+        if let Some(inner) = &mut self.inner {
+            inner.after(p, item);
+        }
         self.painted += 1;
         self.show_steps(p);
     }
@@ -5405,7 +5485,7 @@ mod tests {
         let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
         let (origin, size) = ([0, 0], [1920, 1080]);
         let mut shown = Vec::new();
-        let frame = paint_frame_revealed(&film, 0.0, 1, origin, size, 4, &mut |k, rgb| {
+        let frame = paint_frame_revealed(&film, 0.0, 1, origin, size, 4, None, &mut |k, rgb| {
             assert_eq!(k, shown.len() + 1);
             assert_eq!(rgb.len(), size[0] * size[1] * 3);
             shown.push(rgb.to_vec());
@@ -5424,7 +5504,7 @@ mod tests {
         #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
         {
             let mut seen = 0;
-            let frame = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, origin, size, 4, &mut |k, rgb| {
+            let frame = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, origin, size, 4, None, &mut |k, rgb| {
                 assert_eq!(k, seen + 1);
                 assert!(rgb == shown[seen], "async step {k} differs");
                 seen += 1;
@@ -5432,6 +5512,53 @@ mod tests {
             .unwrap();
             assert_eq!(seen, 3);
             assert!(frame == pollster::block_on(paint_frame_async_in(&film, 0.0, 1, origin, size)).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_reveal_step_includes_the_stroke_laid_after_its_shape() {
+        struct OnOwl(Option<Stroke>);
+        impl PaintObserver for OnOwl {
+            fn before(&mut self, _p: &Painting, _item: &Item) {}
+            fn after(&mut self, p: &mut Painting, item: &Item) {
+                if item.family == "owl"
+                    && let Some(stroke) = self.0.take()
+                {
+                    p.stroke(&stroke, None);
+                }
+            }
+        }
+
+        let _style = styled(Style { cast: &["owl"], ..Style::DEFAULT });
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let sweep = Sweep::new(Tool::Flat, Width::Even(36.0), [0.1, 0.85, 0.2], 75);
+        let stroke = sweep_path(&[[685.0, 432.0], [835.0, 432.0]], &sweep)[0];
+        let middle = (432 * WI + 760) * 3;
+        let size = [WI, HI];
+        let mut plain = Vec::new();
+        paint_frame_revealed(&film, 0.0, 1, [0, 0], size, 4, None, &mut |_, rgb| plain.push(rgb[middle..middle + 3].to_vec()));
+        let mut shown = Vec::new();
+        let cpu =
+            paint_frame_revealed(&film, 0.0, 1, [0, 0], size, 4, Some(&mut OnOwl(Some(stroke))), &mut |_, rgb| shown.push(rgb[middle..middle + 3].to_vec()));
+        // The first owl shape is item four of five, where the third step ends.
+        assert_eq!(shown[..2], plain[..2]);
+        assert_ne!(shown[2], plain[2]);
+        assert!(cpu == paint_frame_observed(&film, 0.0, 1, &mut OnOwl(Some(stroke))));
+
+        #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+            let gpu = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, [0, 0], size, 4, Some(&mut OnOwl(Some(stroke))), &mut |k, rgb| {
+                if k == 3 {
+                    assert!(rgb[middle..middle + 3].iter().zip(&plain[2]).any(|(a, b)| a.abs_diff(*b) > 5));
+                }
+            }))
+            .unwrap();
+            assert_eq!(gpu.len(), cpu.len());
+            let differences = cpu.iter().zip(&gpu).map(|(a, b)| a.abs_diff(*b));
+            let diff = differences.clone().filter(|&d| d > 0).count();
+            let big = differences.filter(|&d| d > 5).count();
+            assert!(diff * 10_000 <= cpu.len() && big * 100_000 <= cpu.len(), "{diff} values differ, {big} by more than 5 levels");
         }
     }
 
@@ -6206,6 +6333,153 @@ mod tests {
     }
 
     #[test]
+    fn a_cast_shadow_takes_the_ambient_lights_hue() {
+        fn shadow(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("ground");
+            r.paint("ground", &rect_pts(0.0, 0.0, WI as f64, HI as f64), wash(rgb(0xF2EEDC)));
+            r.boil("shadow");
+            r.paint("shadow", &ell_pts(960.0, 700.0, 300.0, 90.0, 32, 0.0), wash(rgb(0x1D1A1F)).role(Role::Shadow));
+        }
+        let film = Film::new("shadow", 1.0, vec![Shot::new(0.0, "shadow", shadow)], "/nonexistent/shadow/film");
+        let mean = |ambient| {
+            let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+            let _style = styled(Style { palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            let (mut sum, mut count) = (0.0, 0u32);
+            for y in -50..=50 {
+                for x in -220..=220 {
+                    if (f64::from(x) / 220.0).powi(2) + (f64::from(y) / 50.0).powi(2) <= 1.0 {
+                        let c = colour[(700 + y) as usize * WI + (960 + x) as usize];
+                        sum += f64::from(c[2]) - f64::from(c[0]);
+                        count += 1;
+                    }
+                }
+            }
+            sum / f64::from(count)
+        };
+        let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+        // On the Mac CPU, D was 0.170301283273652 with the ambient glaze and 0 with the old palette glaze.
+        assert!(d > 0.085150641636826, "changing the ambient shifted the cast shadow's mean blue minus red by only {d:.15}");
+    }
+
+    #[test]
+    fn a_form_turns_from_the_key_to_the_ambient() {
+        fn subject(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 260.0, 200.0, 32, 0.0), wash(rgb(0xC8A040)));
+        }
+        let film = Film::new("subject", 1.0, vec![Shot::new(0.0, "subject", subject)], "/nonexistent/subject/film");
+        let mean = |ambient| {
+            let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+            let _style = styled(Style { cast: &["subject"], palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            let mut sum = 0.0;
+            for y in 500..=580 {
+                for c in &colour[y * WI + 1100..=y * WI + 1180] {
+                    sum += f64::from(c[2]) - f64::from(c[0]);
+                }
+            }
+            sum / (81.0 * 81.0)
+        };
+        let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+        // On the Mac CPU, D was 0.434045991684456 with the temperature turn and 0 without it.
+        assert!(d > 0.217022995842228, "changing the ambient shifted the ochre form's mean blue minus red in shadow by only {d:.15}");
+    }
+
+    #[test]
+    fn a_dark_form_keeps_its_colour_in_shadow() {
+        fn subject<const COLOUR: u32>(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 260.0, 200.0, 32, 0.0), wash(rgb(COLOUR)));
+        }
+        for shot in [Shot::new(0.0, "near-black", subject::<0x1D1A1F>), Shot::new(0.0, "navy-grey", subject::<0x252E3B>)] {
+            let film = Film::new("subject", 1.0, vec![shot], "/nonexistent/subject/film");
+            let mean = |ambient| {
+                let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+                let _style =
+                    styled(Style { cast: &["subject"], palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+                if test_gpu() {
+                    set_backend(Backend::Gpu);
+                }
+                let colour = paint_frame_colour(&film, 0.0, 1);
+                let mut sum = 0.0;
+                for y in 500..=580 {
+                    for c in &colour[y * WI + 1100..=y * WI + 1180] {
+                        sum += f64::from(c[2]) - f64::from(c[0]);
+                    }
+                }
+                sum / (81.0 * 81.0)
+            };
+            let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+            // On the Mac CPU, near-black and navy-grey gave |D| of 0 and 0.016775470665907 with the guard,
+            // and 0.106356114763446 and 0.171782732912679 at t = 0.45. The bound is halfway between the closest pair.
+            assert!(d.abs() < 0.0615657927146765, "changing the ambient shifted the {} form's mean blue minus red in shadow by {d:.15}", shot.name);
+        }
+    }
+
+    #[test]
+    fn a_small_form_keeps_its_colour_in_shadow() {
+        fn boat(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 60.0, 12.0, 32, 0.0), wash(rgb(0x4C5664)));
+        }
+        let film = Film::new("boat", 1.0, vec![Shot::new(0.0, "boat", boat)], "/nonexistent/boat/film");
+        let mean = |ambient| {
+            let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+            let _style = styled(Style { cast: &["subject"], palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            let mut sum = 0.0;
+            for y in 536..=544 {
+                for c in &colour[y * WI + 975..=y * WI + 1005] {
+                    sum += f64::from(c[2]) - f64::from(c[0]);
+                }
+            }
+            sum / (9.0 * 31.0)
+        };
+        let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+        // A far boat, 24 px high. On the Mac CPU, |D| was 0 with the size gate and 0.357748279327987 without it.
+        assert!(d.abs() < 0.178874139663994, "changing the ambient shifted a small form's mean blue minus red in shadow by {d:.15}");
+    }
+
+    #[test]
+    fn a_frame_breaks_its_colour_from_stroke_to_stroke() {
+        fn plane(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("plane");
+            r.paint("plane", &rect_pts(360.0, 600.0, 1200.0, 400.0), wash(rgb(0x6F7E91)));
+        }
+        let film = Film::new("plane", 1.0, vec![Shot::new(0.0, "plane", plane)], "/nonexistent/plane/film");
+        let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient: [60.0, 90.0, 255.0], haze: 0.2 };
+        let _style = styled(Style { palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+        }
+        let colour = paint_frame_colour(&film, 0.0, 1);
+        let (mut sum, mut sum_sq, mut count) = (0.0, 0.0, 0u32);
+        for y in (660..940).step_by(2) {
+            for x in (420..1500).step_by(2) {
+                let c = colour[y * WI + x];
+                let rb = f64::from(c[0]) - f64::from(c[2]);
+                sum += rb;
+                sum_sq += rb * rb;
+                count += 1;
+            }
+        }
+        let n = f64::from(count);
+        let s = (sum_sq / n - (sum / n).powi(2)).sqrt();
+        // On the Mac CPU, S was 0.031980279251079 with broken colour and 0.017771836789631 with both multipliers at 1.
+        assert!(s > 0.024876058020355, "the plane's red minus blue varied too little across its strokes, with standard deviation {s:.15}");
+    }
+
+    #[test]
     fn a_shape_reaching_far_off_canvas_is_still_painted_where_it_shows() {
         // An iris wedge / whip streak: its centroid is thousands of pixels off screen, its visible part is not.
         let pts = vec![[300.0, 200.0], [700.0, 260.0], [4300.0, 2000.0], [-3000.0, 3800.0]];
@@ -6399,7 +6673,7 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0xC3BE_5018_F519_9231));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0x62D3_A866_6B93_1B5D));
     }
 
     #[test]
@@ -6647,6 +6921,68 @@ mod tests {
     fn blue_band_and_yellow_stroke() -> (Painting, Stroke) {
         let yellow = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(22.0), [0.98, 0.78, 0.04], 23) };
         (blue_band(true), sweep_path(&[[6.0, 60.0], [186.0, 60.0]], &yellow)[0])
+    }
+
+    fn dark_band_and_light_touch() -> (Painting, Stroke) {
+        let mut p = Painting::with_size(256, 96, CREAM);
+        p.keep_wet();
+        for (id, y) in [(11, 32.0), (19, 64.0)] {
+            let dark = Sweep { wet: 0.3, ..Sweep::new(Tool::Flat, Width::Even(64.0), [0.23, 0.27, 0.13], id) };
+            for s in sweep_path(&[[-64.0, y], [320.0, y]], &dark) {
+                p.stroke(&s, None);
+            }
+        }
+        let light = Sweep::new(Tool::Filbert, Width::Even(26.0), [0.92, 0.86, 0.65], 23);
+        (p, Stroke { part: None, ..sweep_path(&[[4.0, 48.0], [252.0, 48.0]], &light)[0] })
+    }
+
+    #[test]
+    fn a_wet_touch_melts_into_open_paint() {
+        let _style = styled(Style::DEFAULT);
+        let edges = |wet| {
+            let (mut p, touch) = dark_band_and_light_touch();
+            let before = p.col.clone();
+            p.stroke(&Stroke { wet, ..touch }, None);
+            // Average the touch's contrast against the paint it covered over the middle 100 px of its length.
+            let w = p.size()[0];
+            let mut profile: Vec<_> = p
+                .col
+                .chunks_exact(w)
+                .zip(before.chunks_exact(w))
+                .map(|(after, before)| (78..178).map(|x| contrast(after[x], before[x])).sum::<f32>() / 100.0)
+                .collect();
+            let mid = profile.len() / 2;
+            // The two sides can carry different mixtures. Take each side's full contrast 6.5–8.5 px
+            // off centre, just inside the margin, and interpolate the crossings on the way out from there.
+            profile[mid..].reverse();
+            [&profile[..mid], &profile[mid..]].map(|side| {
+                let side = &side[..mid - 6];
+                let core = side[side.len() - 3..].iter().sum::<f32>() / 3.0;
+                let crossing = |fraction: f32| {
+                    let level = fraction * core;
+                    let (i, pair) = side.windows(2).enumerate().rev().find(|(_, p)| p[0] < level && level <= p[1]).expect("edge must cross the threshold");
+                    i as f32 + (level - pair[0]) / (pair[1] - pair[0])
+                };
+                crossing(0.9) - crossing(0.1)
+            })
+        };
+        let (dry, wet) = (edges(0.0), edges(0.8));
+        let widths = format!("10–90% edge widths (upper, lower) were {dry:.3?} px dry and {wet:.3?} px wet");
+        assert!(wet[0] >= 3.0 * dry[0] && wet[1] >= 3.0 * dry[1], "{widths}, expected at least 3× on both sides");
+        eprintln!("{widths}");
+    }
+
+    #[test]
+    fn a_wet_touch_on_set_paint_keeps_its_edge() {
+        let _style = styled(Style::DEFAULT);
+        let (mut dry, touch) = dark_band_and_light_touch();
+        let (mut wet, _) = dark_band_and_light_touch();
+        dry.dry();
+        wet.dry();
+        dry.stroke(&touch, None);
+        wet.stroke(&Stroke { wet: 0.8, ..touch }, None);
+        assert!(bytemuck::cast_slice::<_, u8>(&wet.col) == bytemuck::cast_slice::<_, u8>(&dry.col), "colour differs on set paint");
+        assert!(bytemuck::cast_slice::<_, u8>(&wet.thick) == bytemuck::cast_slice::<_, u8>(&dry.thick), "thickness differs on set paint");
     }
 
     #[test]

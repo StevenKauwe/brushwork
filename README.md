@@ -186,9 +186,9 @@ say what a shape **is** (`brushwork_paint::Role`, with `Po::role`) and the light
 
 | role | painted as |
 |---|---|
-| `Body` | a form or object: blocked in, and for the cast modelled by the light, with a light edge where it faces the light and reflected light round its shadow side |
+| `Body` | a form or object: blocked in, and for the cast modelled by the light, with a light edge where it faces the light and reflected light round its shadow side and turning in temperature, towards the key light's hue in the light and the ambient's in shadow |
 | `Background`, `Sky`, `Haze` | calm planes, wet into wet; the sky and haze fused, edges lost; in a frame each plane turns in the light (a sky lighter towards its horizon), and a big plane's edge is lost where it meets a close value |
-| `Shadow` (`Po::shadow_of(caster)`) | a hint of where a caster's shadow falls, not paint: a glaze over whatever it falls on, each colour under it taken down a value step as deep as the key light is strong, with a touch of the palette's shadow colour; crisp where it leaves the caster, softening with distance |
+| `Shadow` (`Po::shadow_of(caster)`) | a hint of where a caster's shadow falls, not paint: a glaze over whatever it falls on, each colour under it taken down a value step as deep as the key light is strong, glazed in the ambient light's hue; crisp where it leaves the caster, softening with distance |
 | `FormShadow` | the same derivation glazed into a body, its edges lost |
 | `Glaze` | a transparent tint: the paint below shows through |
 | `Light` | a light source (moon, lamp, window): clean luminous paint, softly modelled, its strokes in one calm direction, fully covered, no cut-in edge |

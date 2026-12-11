@@ -4,6 +4,10 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
+- brushwork-program: generators take a `field` (around, radial, or along or across the region's outline) and
+  `follow` (strokes curve along it); `fill` takes `width_jitter` and `edge: "lost"` (strokes thin out across a
+  feathered outline instead of being cut). Existing programs expand byte for byte as before.
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
@@ -12,6 +16,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   `Painting::body` sets how far paint stands up and how strongly its relief is lit, with the same default of 0.4.
   A wet sweep mixes every piece with the paint that was there before it began, so its overlapping pieces lay the
   same mixture and its joints do not show.
+- `wet`: a touch laid into open paint melts at its sides (they feather outward, up to 0.35 brush widths at wet 1), instead of keeping a crisp edge (pixel changes only for wet strokes on canvases that keep wet paint).
 - `tooth`: a dry brush meets an irregular canvas grain (fine tooth, coarser slubs, rougher and smoother patches)
   instead of the lit weave's regular grid, so it breaks into ragged flecks rather than a dotted halftone (pixel changes
   only for strokes with tooth).
@@ -38,11 +43,22 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   A cast form has a light edge where it faces the light and reflected light round its shadow side. A light's strokes
   (a moon) keep one calm direction. A big plane's edge is lost in stretches where it meets paint close to it in
   value. The photo painters are byte-identical.
+- **Oil pixel changes (films):** A frame's colour follows its light. Cast shadows are glazed in the ambient light's
+  hue (cool under a blue sky, violet at sunset) even with a neutral grey shadow pigment. A cast form turns in
+  temperature: its lit side towards the key light's hue, its shadow side towards the ambient's, at the paint's own
+  value, while darks and small, distant forms keep their colour. A frame's strokes break their colour from stroke to stroke more boldly. The
+  photo painters are byte-identical.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**
 - `paint_frame_revealed` / `paint_frame_async_revealed` show a frame as it is painted, in even steps through its
   shapes. The canvas page shows its painting being painted. **No pixel changes** to finished frames.
+- The canvas page's Stroke tool lays one brushstroke per drag (small, medium or large filbert), in its place among
+  the shapes. The page keeps the program format's `Brushstroke` and paints it with the new public
+  `Brushstroke::lay`, on the CPU and the GPU. `paint_frame_revealed` and `paint_frame_async_revealed` take an
+  optional inner `PaintObserver`, whose paint shows in the step it is laid in. `brushwork-program`'s PNG, hashing
+  and CLI dependencies sit behind its default `cli` feature; the page builds without them. **No pixel changes** to
+  anything painted without strokes.
 
 ## Known, for 0.7
 

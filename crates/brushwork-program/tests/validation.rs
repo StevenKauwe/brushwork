@@ -9,6 +9,12 @@ fn invalid(v: &Value, path: &str) {
     assert!(error.starts_with(&format!("{path}:")), "expected {path}, got {error}");
 }
 
+fn invalid_scatter(key: &str, value: Value, field_path: &str) {
+    let mut p = example();
+    p["passes"][1]["items"][0]["scatter"][key] = value;
+    invalid(&p, &format!("passes[1].items[0].scatter.{field_path}"));
+}
+
 #[test]
 fn unknown_fields_name_their_object_and_key() {
     for (pointer, path) in [
@@ -167,6 +173,158 @@ fn generation_and_width_limits() {
     let mut p = example();
     p["passes"][0]["items"][0]["fill"]["flow"] = json!([[0, 0, 45]]);
     invalid(&p, "passes[0].items[0].fill.flow");
+}
+
+fn field_program(field: Value) -> Value {
+    let mut p = example();
+    let f = &mut p["passes"][0]["items"][0]["fill"];
+    f.as_object_mut().unwrap().remove("angle");
+    f["field"] = field;
+    p
+}
+
+#[test]
+fn field_requires_an_object_with_exactly_one_source() {
+    for field in [
+        Value::Null,
+        json!("along"),
+        json!([]),
+        json!({}),
+        json!({"squash":2}),
+        json!({"around":[0,0],"radial":[1,1]}),
+        json!({"radial":[1,1],"outline":"across"}),
+        json!({"outline":"along","squash":1}),
+    ] {
+        invalid(&field_program(field), "passes[0].items[0].fill.field");
+    }
+    for (field, suffix) in [
+        (json!({"unknown":true}), "unknown"),
+        (json!({"around":[10]}), "around"),
+        (json!({"radial":[5,"x"]}), "radial[1]"),
+        (json!({"radial":null,"around":[0,0]}), "radial"),
+        (json!({"around":[0,0],"squash":null}), "squash"),
+    ] {
+        invalid(&field_program(field), &format!("passes[0].items[0].fill.field.{suffix}"));
+    }
+}
+
+#[test]
+fn field_excludes_angle() {
+    let mut p = field_program(json!({"around":[10,10]}));
+    p["passes"][0]["items"][0]["fill"]["angle"] = json!(0);
+    invalid(&p, "passes[0].items[0].fill.field");
+}
+
+#[test]
+fn field_excludes_flow() {
+    let mut p = example();
+    p["passes"][1]["items"][0]["scatter"]["field"] = json!({"outline":"across"});
+    invalid(&p, "passes[1].items[0].scatter.field");
+}
+
+#[test]
+fn field_centre_must_be_finite() {
+    for key in ["around", "radial"] {
+        invalid(&field_program(json!({key:[1e40, 0]})), &format!("passes[0].items[0].fill.field.{key}"));
+    }
+}
+
+#[test]
+fn squash_must_be_positive() {
+    for k in [0., -0.5] {
+        invalid(&field_program(json!({"radial":[0,0],"squash":k})), "passes[0].items[0].fill.field.squash");
+    }
+}
+
+#[test]
+fn squash_must_be_finite() {
+    invalid(&field_program(json!({"around":[0,0],"squash":1e40})), "passes[0].items[0].fill.field.squash");
+}
+
+#[test]
+fn unknown_outline_mode_names_the_field() {
+    for mode in [json!("diagonal"), json!({"along":null})] {
+        invalid(&field_program(json!({"outline":mode})), "passes[0].items[0].fill.field.outline");
+    }
+}
+
+#[test]
+fn width_jitter_must_be_in_range() {
+    let mut p = example();
+    for jitter in [-0.01, 0.91] {
+        p["passes"][0]["items"][0]["fill"]["width_jitter"] = json!(jitter);
+        invalid(&p, "passes[0].items[0].fill.width_jitter");
+    }
+}
+
+#[test]
+fn jittered_widths_must_fit_an_explicit_stroke() {
+    let mut p = example();
+    let fill = &mut p["passes"][0]["items"][0]["fill"];
+    fill["width"] = json!(1200);
+    fill["width_jitter"] = json!(0.9);
+    invalid(&p, "passes[0].items[0].fill.width_jitter");
+}
+
+#[test]
+fn unknown_edge_mode_names_the_fill_field() {
+    let mut p = example();
+    for mode in [json!("hard"), json!({"lost":null})] {
+        p["passes"][0]["items"][0]["fill"]["edge"] = mode;
+        invalid(&p, "passes[0].items[0].fill.edge");
+    }
+}
+
+#[test]
+fn flattened_follow_requires_a_boolean() {
+    let mut p = example();
+    p["passes"][1]["items"][0]["scatter"]["follow"] = json!(1);
+    invalid(&p, "passes[1].items[0].scatter.follow");
+}
+
+#[test]
+fn clump_size_must_be_positive() {
+    invalid_scatter("clump", json!({"size":0,"amount":0}), "clump.size");
+}
+
+#[test]
+fn clump_size_must_be_a_number() {
+    invalid_scatter("clump", json!({"size":"NaN","amount":1}), "clump.size");
+}
+
+#[test]
+fn clump_amount_must_be_at_most_one() {
+    invalid_scatter("clump", json!({"size":60,"amount":1.5}), "clump.amount");
+}
+
+#[test]
+fn clump_amount_rejects_an_array() {
+    invalid_scatter("clump", json!({"size":60,"amount":[]}), "clump.amount");
+}
+
+#[test]
+fn size_bias_must_be_positive() {
+    invalid_scatter("size_bias", json!(0), "size_bias");
+}
+
+#[test]
+fn size_bias_must_be_at_most_ten() {
+    invalid_scatter("size_bias", json!(11), "size_bias");
+}
+
+#[test]
+fn size_bias_rejects_an_object() {
+    invalid_scatter("size_bias", json!({}), "size_bias");
+}
+
+#[test]
+fn clump_rejects_unknown_keys() {
+    invalid_scatter("clump", json!({"size":60,"amount":1,"bogus":0}), "clump.bogus");
+}
+
+#[test]
+fn clump_requires_an_object() {
+    invalid_scatter("clump", json!([60, 1]), "clump");
 }
 
 #[test]
