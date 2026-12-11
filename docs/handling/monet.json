@@ -80,9 +80,11 @@
       "cobalt blue",
       "cerulean",
       "viridian",
+      "viridian (masstone)",
       "emerald green",
       "ivory black",
-      "burnt sienna"
+      "burnt sienna",
+      "burnt sienna (masstone)"
     ],
     "1880s-1890s": [
       "lead white",
@@ -92,8 +94,10 @@
       "deep madder",
       "cobalt blue",
       "French ultramarine",
+      "French ultramarine (masstone)",
       "cerulean",
       "viridian",
+      "viridian (masstone)",
       "emerald green",
       "cobalt violet"
     ],
@@ -105,7 +109,9 @@
       "rose madder",
       "cobalt blue",
       "French ultramarine",
+      "French ultramarine (masstone)",
       "viridian",
+      "viridian (masstone)",
       "cobalt violet"
     ]
   },

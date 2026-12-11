@@ -66,7 +66,8 @@
       "vermilion",
       "rose madder",
       "cerulean",
-      "viridian"
+      "viridian",
+      "viridian (masstone)"
     ],
     "1885-1889 plein air": [
       "lead white",
@@ -78,6 +79,7 @@
       "cobalt blue",
       "emerald green",
       "viridian",
+      "viridian (masstone)",
       "cerulean"
     ],
     "1886-1907 portraits and studies": [
@@ -91,7 +93,9 @@
       "cadmium yellow",
       "cobalt blue",
       "French ultramarine",
-      "viridian"
+      "French ultramarine (masstone)",
+      "viridian",
+      "viridian (masstone)"
     ]
   },
   "mixing": "Mix plenty, on the palette, before the stroke ('You do not want dabs of colour, you want plenty of paint to paint with', Heyneman). Mix each passage's middle tone first and its lights and darks from it ('a middle flesh tone, light on the left side and dark on the shadow side', Haley). Write mixtures of two or three pigments, usually with lead white, as {\"mix\": [[pigment, parts], ...]} named for what they paint ('forehead light', 'background rub'). Vermilion sparingly in flesh; rose madder alone for a flush (Madame X's ear: 'a pure unmixed application of genuine rose madder'). Darks: bone black with viridian or a blue (Madame X's black dress holds 'copious amounts' of viridian); a little black goes a long way. In the plein-air period no black: deepen with cobalt and emerald green (Tate).",

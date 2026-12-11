@@ -79,7 +79,8 @@
       "carmine",
       "cobalt blue",
       "emerald green",
-      "viridian"
+      "viridian",
+      "viridian (masstone)"
     ],
     "Arles 1888-1889": [
       "lead white",
@@ -95,9 +96,11 @@
       "Prussian blue",
       "cobalt blue",
       "French ultramarine",
+      "French ultramarine (masstone)",
       "cerulean",
       "emerald green",
-      "viridian"
+      "viridian",
+      "viridian (masstone)"
     ],
     "Saint-Rémy summer 1889": [
       "lead white",
@@ -113,8 +116,10 @@
       "Prussian blue",
       "cobalt blue",
       "French ultramarine",
+      "French ultramarine (masstone)",
       "emerald green",
-      "viridian"
+      "viridian",
+      "viridian (masstone)"
     ],
     "Saint-Rémy winter 1889-1890": [
       "lead white",
@@ -130,8 +135,10 @@
       "Prussian blue",
       "cobalt blue",
       "French ultramarine",
+      "French ultramarine (masstone)",
       "emerald green",
-      "viridian"
+      "viridian",
+      "viridian (masstone)"
     ]
   },
   "mixing": "Pure colours, used 'too raw' on purpose (letter 595), each a pigment with white or two pigments, laid side by side with their complements and mixed partly on the canvas, wet into wet, so a stroke stays streaky (Pozzi 2021: 'abundant, pure colors that were mixed together on the canvas'). Write them as {\"mix\": [[pigment, parts], ...]} in the program's palette, named for what they paint ('cypress dark', 'cloud cream'). Broken tones come from streaks and neighbours, or from a little of a third pigment ('white, green and a little carmine', letter 827), never from greying complements together. The photographed blues and greys sit lower in chroma than pigment and white give: break a blue with a little carmine or red earth, as letter 827 breaks a white. No black: darks and contours are Prussian blue, alone or with a red lake for violet (Bedroom; Pozzi 2021). Paint the reference's colours as they are now: his geranium lake has faded (pinks to white, violets to blue), and the measure compares with the reference as photographed.",
