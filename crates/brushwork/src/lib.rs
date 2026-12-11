@@ -3200,6 +3200,32 @@ pub fn paint_frame_in(film: &Film, t: f64, seed: u32, origin: [usize; 2], size: 
     px
 }
 
+/// [`paint_frame_in`], shown as it is painted: `reveal(k, rgb)` gets the rectangle, lit, as it stands after the
+/// k-th of `steps` even steps through the frame's shapes (k = 1 .. steps - 1; their order is the painter's, back to
+/// front), and the finished rectangle is returned, exactly `paint_frame_in`'s.
+pub fn paint_frame_revealed(
+    film: &Film,
+    t: f64,
+    seed: u32,
+    origin: [usize; 2],
+    size: [usize; 2],
+    steps: usize,
+    reveal: &mut dyn FnMut(usize, &[u8]),
+) -> Vec<u8> {
+    let record = backend() == Backend::Gpu && cfg!(not(target_arch = "wasm32"));
+    let mut observer = FrameReveal::new(origin, size, steps, reveal);
+    let mut p = observer.plan(film, t, seed, record);
+    #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+    if let Some(r) = &p.rec {
+        for (i, count) in observer.command_counts.into_iter().enumerate() {
+            (p.col, p.thick) = gpu::render(&r.first(count));
+            reveal(i + 1, &p.lit_in(origin, size));
+        }
+    }
+    finish(&mut p);
+    p.lit_in(origin, size)
+}
+
 /// One frame's paint colour before the relief is lit (linear 0-1 RGB, WIDTH x HEIGHT): for tests of steadiness.
 pub fn paint_frame_colour(film: &Film, t: f64, seed: u32) -> Vec<[f32; 3]> {
     paint_frame_painting(film, t, seed).col
@@ -3246,6 +3272,82 @@ pub async fn paint_frame_async_in(film: &Film, t: f64, seed: u32, origin: [usize
     Ok(p.lit_in(origin, size))
 }
 
+/// [`paint_frame_revealed`] with the GPU renders awaited, as in [`paint_frame_async_in`].
+#[cfg(feature = "gpu")]
+pub async fn paint_frame_async_revealed(
+    film: &Film,
+    t: f64,
+    seed: u32,
+    origin: [usize; 2],
+    size: [usize; 2],
+    steps: usize,
+    reveal: &mut dyn FnMut(usize, &[u8]),
+) -> Result<Vec<u8>, String> {
+    let mut observer = FrameReveal::new(origin, size, steps, reveal);
+    let mut p = observer.plan(film, t, seed, backend() == Backend::Gpu);
+    if let Some(r) = p.rec.take() {
+        for (i, count) in observer.command_counts.into_iter().enumerate() {
+            (p.col, p.thick) = gpu::render_async(&r.first(count)).await?;
+            reveal(i + 1, &p.lit_in(origin, size));
+        }
+        (p.col, p.thick) = gpu::render_async(&r).await?;
+    }
+    Ok(p.lit_in(origin, size))
+}
+
+struct FrameReveal<'a> {
+    items: usize,
+    painted: usize,
+    origin: [usize; 2],
+    size: [usize; 2],
+    steps: usize,
+    next: usize,
+    reveal: &'a mut dyn FnMut(usize, &[u8]),
+    /// GPU command count at each step, in reveal order.
+    command_counts: Vec<usize>,
+}
+
+impl<'a> FrameReveal<'a> {
+    fn new(origin: [usize; 2], size: [usize; 2], steps: usize, reveal: &'a mut dyn FnMut(usize, &[u8])) -> Self {
+        Self { items: 0, painted: 0, origin, size, steps, next: 1, reveal, command_counts: Vec::new() }
+    }
+
+    fn plan(&mut self, film: &Film, t: f64, seed: u32, record: bool) -> Painting {
+        plan_frame_observed(film, t, seed, record, |items| {
+            self.items = items;
+            Some(self)
+        })
+    }
+
+    fn show_steps(&mut self, p: &Painting) {
+        while self.next < self.steps {
+            // Round k * n / steps, including ties up, without overflowing usize.
+            let end = (self.next as u128 * self.items as u128 + (self.steps / 2) as u128) / self.steps as u128;
+            if end != self.painted as u128 {
+                break;
+            }
+            if let Some(count) = p.recorded_strokes() {
+                self.command_counts.push(count);
+            } else {
+                (self.reveal)(self.next, &p.lit_in(self.origin, self.size));
+            }
+            self.next += 1;
+        }
+    }
+}
+
+impl PaintObserver for FrameReveal<'_> {
+    fn begin(&mut self, p: &mut Painting) {
+        // A short or empty frame can have steps ending on the bare ground.
+        self.show_steps(p);
+    }
+    fn before(&mut self, _p: &Painting, _item: &Item) {}
+    fn after(&mut self, p: &mut Painting, _item: &Item) {
+        self.painted += 1;
+        self.show_steps(p);
+    }
+}
+
 /// Plan and paint a frame's strokes; with `record`, the strokes are written down for the GPU instead of laid
 /// (`finish` lays them).
 /// An editor can preserve per-pixel surface ownership around each semantic item.
@@ -3259,13 +3361,13 @@ pub trait PaintObserver {
     fn after(&mut self, p: &mut Painting, item: &Item);
 }
 pub fn paint_frame_observed(film: &Film, t: f64, seed: u32, observer: &mut dyn PaintObserver) -> Vec<u8> {
-    plan_frame_observed(film, t, seed, false, Some(observer)).lit()
+    plan_frame_observed(film, t, seed, false, |_| Some(observer)).lit()
 }
 /// The observed oil pass with batched GPU strokes. Observers must attach visibility
 /// to recorded commands instead of restoring pixels. Unsupported media return an error.
 #[cfg(feature = "gpu")]
 pub async fn paint_frame_observed_gpu(film: &Film, t: f64, seed: u32, observer: &mut dyn PaintObserver) -> Result<Vec<u8>, String> {
-    let mut p = plan_frame_observed(film, t, seed, true, Some(observer));
+    let mut p = plan_frame_observed(film, t, seed, true, |_| Some(observer));
     let r = p.rec.take().ok_or("This paint style cannot be recorded for the GPU")?;
     let (col, thick) = gpu::render_async(&r).await?;
     p.col = col;
@@ -3273,9 +3375,9 @@ pub async fn paint_frame_observed_gpu(film: &Film, t: f64, seed: u32, observer: 
     Ok(p.lit())
 }
 fn plan_frame(film: &Film, t: f64, seed: u32, record: bool) -> Painting {
-    plan_frame_observed(film, t, seed, record, None)
+    plan_frame_observed(film, t, seed, record, |_| None)
 }
-fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observer: Option<&mut dyn PaintObserver>) -> Painting {
+fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe: impl FnOnce(usize) -> Option<&'a mut dyn PaintObserver>) -> Painting {
     DEPTH.store(std::env::var("OIL_DEPTH").is_ok(), Ordering::Relaxed);
     let rec = film.record(film.shot_at(t), t);
     // test hook: OIL_ZOOM multiplies the camera's zoom (to check that brushwork scales with it and is not re-planned)
@@ -3357,6 +3459,7 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
     let progress = PROGRESS.with(|p| p.get());
     let n_items = rec.items.len().max(1) as f32;
     let frame_items: &[Item] = &rec.items;
+    let mut observer = observe(rec.items.len());
     if let Some(o) = observer.as_deref_mut() {
         o.begin(&mut p);
     }
@@ -5186,6 +5289,45 @@ mod tests {
                 let at = ((y + r) * WIDTH + x) * 3;
                 assert!(row == &whole[at..at + w * 3], "rectangle at ({x}, {y}) differs from the frame on row {r}");
             }
+        }
+    }
+
+    #[test]
+    fn a_frame_revealed_ends_as_the_frame_and_shows_only_what_is_painted() {
+        let _style = styled(Style { cast: &["owl"], ..Style::DEFAULT });
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+        }
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let (origin, size) = ([0, 0], [1920, 1080]);
+        let mut shown = Vec::new();
+        let frame = paint_frame_revealed(&film, 0.0, 1, origin, size, 4, &mut |k, rgb| {
+            assert_eq!(k, shown.len() + 1);
+            assert_eq!(rgb.len(), size[0] * size[1] * 3);
+            shown.push(rgb.to_vec());
+        });
+        assert_eq!(shown.len(), 3);
+        assert!(frame == paint_frame_in(&film, 0.0, 1, origin, size), "revealing a frame changed the finished painting");
+        let owl = (520 * size[0] + 760) * 3;
+        assert_ne!(&shown[0][owl..owl + 3], &frame[owl..owl + 3]);
+        // The moon is item three of five, so it first appears at the halfway step (2.5 rounds up).
+        let moon = (300 * size[0] + 1480) * 3;
+        assert_ne!(&shown[0][moon..moon + 3], &shown[1][moon..moon + 3]);
+        assert_eq!(&shown[1][moon..moon + 3], &frame[moon..moon + 3]);
+        shown.push(frame);
+        assert!(shown.windows(2).all(|pair| pair[0] != pair[1]), "successive steps of dusk must differ");
+
+        #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+        {
+            let mut seen = 0;
+            let frame = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, origin, size, 4, &mut |k, rgb| {
+                assert_eq!(k, seen + 1);
+                assert!(rgb == shown[seen], "async step {k} differs");
+                seen += 1;
+            }))
+            .unwrap();
+            assert_eq!(seen, 3);
+            assert!(frame == pollster::block_on(paint_frame_async_in(&film, 0.0, 1, origin, size)).unwrap());
         }
     }
 

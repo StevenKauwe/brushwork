@@ -124,6 +124,22 @@ impl Recorder {
             ground,
         }
     }
+    /// The first `n` commands on the same ground, with their mask and pigment offsets intact.
+    #[cfg(feature = "gpu")]
+    pub(crate) fn first(&self, n: usize) -> Recorder {
+        Recorder {
+            canvas: self.canvas,
+            refused: self.refused.clone(),
+            last_worked: self.last_worked,
+            initial_thick: self.initial_thick.clone(),
+            cmds: self.cmds[..n].to_vec(),
+            masks: self.masks.clone(),
+            worked: self.worked.clone(),
+            mask: self.mask,
+            bands: self.bands[..n].to_vec(),
+            ground: self.ground.clone(),
+        }
+    }
     /// The mask the next strokes are clipped to (a shape's, from `paint_form`).
     pub fn use_mask(&mut self, m: &[f32], o: [i32; 2], sz: [usize; 2]) {
         self.mask = Some(self.store_mask(m, o, sz));
