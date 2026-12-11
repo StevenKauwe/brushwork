@@ -4,6 +4,12 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `wet`: a touch laid into open paint melts where it lifts off, as it already melted at its sides. Each bristle's
+  lift fade widens by `END_MELT` (3) times the side melt, mostly forward and at most a third of the stroke's length;
+  its dry-brush gaps fill toward their measured mean; and neighbouring bristles' ends blend, so the end is a soft
+  lifted edge instead of a comb of hard bristle-end steps. This **changes the look of wet strokes laid into open
+  paint (`keep_wet`), program paintings only**; the canvas page, films, photos and the seven standard hash frames are
+  byte-identical, and no tag through v0.6.2 exposes `keep_wet`. The five checked-in paintings are re-rendered.
 - brushwork-program: `colors_by` on fill and scatter: each touch picks from the weighted colour lists of nearby
   places, so one generator can follow a colour plan across a form.
 - impression: `compare --profile <handling.json>` uses the profile's `view_deg` unless `--view-deg` overrides it.
