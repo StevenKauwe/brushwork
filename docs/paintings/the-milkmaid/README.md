@@ -27,7 +27,9 @@ Against `reference.jpg` at the profile's 16°:
 
 | colour | value | handling | overall |
 |---|---|---|---|
-| .407 | .574 | .666 | .553 |
+| .407 | .574 | .663 | .552 |
+
+Handling fell from .666 to .663 with the continuous breakup (paintings-C11), which no longer breaks the veils' and dry strokes' ends into bristle-wide squares.
 
 `impression sample` puts the whole canvas at ΔE 1.5 from the reference's mean.
 

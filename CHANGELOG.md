@@ -4,6 +4,16 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- Broken paint breaks up continuously across the brush instead of into bristle-wide squares (paintings-C11). Each
+  bristle used to read its own row of noise, so a dry-brush skip stopped dead at the bristle's side, and each
+  bristle's tip ended at its own step: over set paint, at lift-off ends, in a knife's flecks and in a loaded brush's
+  ragged end, the paint broke into squares about 5 px wide with stair-stepped edges. Now one noise field runs across
+  the whole brush and is drawn out along the stroke (skip 10 px, knife 14 px, tooth jitter 6 px); every bristle's
+  lift-off and landing points blend into the next bristle's, for every stroke (U14 did this only in open paint); and
+  the skip and knife thresholds fade over at least 1.5 px where the noise is steep. Paint still breaks up as much:
+  mean coverage at each test stroke moves by less than 0.01 and its spread by less than 2 %. This is an
+  **intentional look change of every stroke that breaks up** (dry-brush skips, lift-off and landing ends, knife
+  flecks); the GPU lays the same (strokes.wgsl). The checked-in paintings are re-rendered.
 - `wet`: a touch laid into open paint melts where it lifts off, as it already melted at its sides. Each bristle's
   lift fade widens by `END_MELT` (3) times the side melt, mostly forward and at most a third of the stroke's length;
   its dry-brush gaps fill toward their measured mean; and neighbouring bristles' ends blend, so the end is a soft

@@ -27,9 +27,11 @@ Scores against `reference.jpg` at the profile's 12°:
 
 | colour | value | handling | overall |
 |---|---|---|---|
-| .597 | .706 | .681 | .661 |
+| .597 | .706 | .677 | .659 |
 
 Handling fell from .703 to .681 with the lift-off melt (U14): impression counts the comb of hard bristle-end steps the melt removed as mark texture (ledger paintings-B14).
+
+Handling fell from .681 to .677 with the continuous breakup (paintings-C11): impression's mark-texture reading dropped a little (mean texture ratio .553 to .545) as broken paint no longer breaks into bristle-wide squares.
 
 `impression sample` puts the whole canvas at ΔE 1.2 from the reference's mean.
 

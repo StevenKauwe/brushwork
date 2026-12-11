@@ -207,11 +207,11 @@ const END_LEAD: f32 = 0.15;
 /// Greatest widening as a fraction of the whole stroke length, from the pre-registered U14f/U14g grid of short dabs.
 const END_CAP: f32 = 0.33;
 /// Expected coverage after dry-brush skip. Entry `i` averages `1 - smooth(0.45, 0.8, (i / 20) * (0.35 + 0.65 * n))`
-/// over 4,194,304 unit-zoom noise samples, summed in f64. For each integer `u in -128..128`, `b in -8..56` and
-/// `id in 0..256`, `n = noise(u / 5 + 37 * hf(id ^ 0xAA, b), b * 3.7, id ^ 9)`.
+/// over 16,777,216 unit-zoom noise samples, summed in f64. For each integer `u in -128..128`, `b in -8..56`,
+/// `j in 0..4` and `id in 0..256`, `n = noise(u / 10, b + j / 4, id ^ 9)`.
 const MEAN_SKIP_COVERAGE: [f32; 21] = [
-    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.99949, 0.9936272, 0.9748216, 0.9378436, 0.8813597, 0.8076911, 0.7221018, 0.6317952, 0.5433064,
-    0.4606765, 0.385991,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.9994919, 0.9936706, 0.9748651, 0.9379423, 0.8815637, 0.8079814, 0.7224567, 0.6322073, 0.5438365,
+    0.4613862, 0.3867848,
 ];
 /// How much extra pigment a wash leaves along its edge (see `Mask::composite`).
 const EDGE_DEPOSIT: f64 = 2.5;
@@ -228,13 +228,20 @@ fn hf(a: u32, b: u32) -> f32 {
 }
 /// Smooth noise in [0, 1).
 fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    noise_d(x, y, seed)[0]
+}
+
+/// Smooth noise in [0, 1) (value noise on a unit lattice) and its derivatives along x and y.
+fn noise_d(x: f32, y: f32, seed: u32) -> [f32; 3] {
     let (ix, iy) = (x.floor(), y.floor());
     let (tx, ty) = (x - ix, y - iy);
     let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+    let (dsx, dsy) = (6.0 * tx * (1.0 - tx), 6.0 * ty * (1.0 - ty));
     let g = |dx: i32, dy: i32| hf((ix as i32 + dx) as u32 ^ seed.wrapping_mul(977), (iy as i32 + dy) as u32);
-    let a = g(0, 0) + (g(1, 0) - g(0, 0)) * sx;
-    let b = g(0, 1) + (g(1, 1) - g(0, 1)) * sx;
-    a + (b - a) * sy
+    let (g00, g10, g01, g11) = (g(0, 0), g(1, 0), g(0, 1), g(1, 1));
+    let a = g00 + (g10 - g00) * sx;
+    let b = g01 + (g11 - g01) * sx;
+    [a + (b - a) * sy, ((g10 - g00) + (g11 - g01 - g10 + g00) * sy) * dsx, (b - a) * dsy]
 }
 
 /// How high the canvas's grain stands at a canvas position (0 to 1), as a dry brush meets it: fine linen seen from
@@ -251,6 +258,13 @@ fn grain(x: f32, y: f32) -> f32 {
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// `smooth(a, b, x)` for an `x` that changes by `dx` per pixel: the cross-fade is kept at least 1.5 px wide, so a
+/// threshold on a steep field never ends in a hard pixel step.
+fn smooth_aa(a: f32, b: f32, x: f32, dx: f32) -> f32 {
+    let (c, h) = (0.5 * (a + b), (0.5 * (b - a)).max(0.75 * dx));
+    smooth(c - h, c + h, x)
 }
 
 /// The canvas as it stood before a leaf was painted (colour, plain picture, thickness), and that leaf's colour:
@@ -982,18 +996,18 @@ impl Painting {
                 // (a big brush's ends are rounded and feathered, its outer hairs shorter and splayed: they land and lift
                 // well in from the middle ones, so its marks never end in a square slab with hard corners)
                 let round = (0.38 + 0.9 * big) * (2.0 * t - 1.0).powi(2) * end_w;
-                let land_at = ((0.06 + 0.38 * r5) * end_w + slant + round).max(0.0) / whole_len;
                 let bristle_end = |r: f32| 1.0 - ((0.30 + 0.85 * (1.0 - r)) * end_w - slant + round).max(0.18 * end_w) / whole_len;
-                let mut dry_at = bristle_end(r1);
+                // Each bristle's tips blend into its neighbour's across the bristle, so a stroke's ends (and the
+                // breakup that follows them) run continuously across the brush, never in steps at bristle sides.
+                let next = b + 1;
+                let [n1, n2, _, _, n5] = if (-1..=nbi).contains(&next) { bristles[(next + 1) as usize] } else { bristle(next) };
+                let weight = smooth(0.0, 1.0, across - b as f32);
+                let land = |r5: f32| ((0.06 + 0.38 * r5) * end_w + slant + round).max(0.0) / whole_len;
+                let land_at = land(r5) + weight * (land(n5) - land(r5));
+                let dry_at = bristle_end(r1) + weight * (bristle_end(n1) - bristle_end(r1));
+                let landing = 0.25 + 0.35 * (r2 + weight * (n2 - r2));
                 let q = if m_px > 0.0 { m_px / melt } else { 0.0 };
-                if m_px > 0.0 {
-                    // The end of the fade follows the neighbouring tips continuously in fully open paint.
-                    let next = b + 1;
-                    let next_r1 = if (-1..=nbi).contains(&next) { bristles[(next + 1) as usize][0] } else { hf(id, next as u32) };
-                    let weight = smooth(0.0, 1.0, across - b as f32);
-                    dry_at += q * weight * (bristle_end(next_r1) - dry_at);
-                }
-                let landed = smooth(land_at, land_at + (0.25 + 0.35 * r2) * end_w / whole_len, whole);
+                let landed = smooth(land_at, land_at + landing * end_w / whole_len, whole);
                 // Both tips, hence their weighted mean, are at least 0.18 end_w before the cut. The fade and cut
                 // gain the same forward extension, so the 0.12 end_w after dry_at leaves at least 0.06 end_w clear.
                 let ext = e_px / whole_len;
@@ -1027,12 +1041,13 @@ impl Painting {
                     }
                     smooth(0.0, edge_soft, half - v.abs())
                 };
-                // Each bristle reads the noise at its own phase. Up to dry_k = 0.45 even its largest skip
-                // leaves full coverage. In open paint the gaps gradually fill to the measured mean at this dryness.
+                // One noise field runs across the whole brush (a hole never stops at a bristle's side), drawn out
+                // along the stroke. Up to dry_k = 0.45 even its largest skip leaves full coverage. In open paint the
+                // gaps gradually fill to the measured mean at this dryness.
                 let dry_k = smooth(dry_at - (0.18f32).min(2.5 * s.width / whole_len), dry_at, whole);
                 let mut skipf = 1.0;
                 if dry_k > 0.45 {
-                    let skip = dry_k * (0.35 + 0.65 * noise(u / (5.0 * z) + 37.0 * r3, b as f32 * 3.7, id ^ 9));
+                    let skip = dry_k * (0.35 + 0.65 * noise(u / (10.0 * z), across, id ^ 9));
                     skipf -= smooth(0.45, 0.8, skip);
                     if m_px > 0.0 {
                         let at = dry_k * 20.0;
@@ -1043,14 +1058,15 @@ impl Painting {
                 }
                 let mut a = landed * side * skipf * lift_k;
                 if s.tool == Tool::Knife {
-                    a *= smooth(0.25, 0.45, noise(u / (7.0 * z), v / (2.5 * z), id ^ 77) + 0.35 * (1.0 - whole));
+                    let [n, nu, nv] = noise_d(u / (14.0 * z), v / (2.5 * z), id ^ 77);
+                    a *= smooth_aa(0.25, 0.45, n + 0.35 * (1.0 - whole), (nu / (14.0 * z)).hypot(nv / (2.5 * z)));
                 }
                 a *= m_k;
                 if s.tooth > 0.0 {
                     let (xf, yf) = ((x as usize + self.origin[0]) as f32, (y as usize + self.origin[1]) as f32);
                     let g = grain(xf, yf);
                     let surface = self.thick[i] + THREADS * (self.weave / WEAVE) * g;
-                    let jitter = 0.12 * (noise(u / (3.0 * z), b as f32 * 1.7, id ^ 0x5A5A) - 0.5);
+                    let jitter = 0.12 * (noise(u / (6.0 * z), across, id ^ 0x5A5A) - 0.5);
                     a *= smooth(s.tooth - 0.12, s.tooth + 0.12, surface + jitter);
                 }
                 if a <= 0.004 {
@@ -6786,10 +6802,11 @@ mod tests {
 
     #[test]
     fn a_new_canvas_paints_as_it_always_has() {
-        // `Painting::new` stays 1920 x 1080 on its toned ground. The ground and strokes, lit, keep their 0.5.0
-        // fingerprints. Only the dusk frame has a new one: its shapes are blocked in and have lost their cut-in
-        // band, and its owl no longer throws an automatic shadow. (These are Linux x86_64 values, taken by CI; on
-        // macOS a few float functions round differently and this test fails on every commit.)
+        // `Painting::new` stays 1920 x 1080 on its toned ground. The ground, lit, keeps its 0.5.0 fingerprint. The
+        // strokes and the dusk frame have new ones since their broken paint breaks up continuously (paintings-C11);
+        // the dusk frame's shapes are also blocked in without their cut-in band, and its owl throws no automatic
+        // shadow. (These are Linux x86_64 values, taken by CI; on macOS a few float functions round differently and
+        // this test fails on every commit.)
         let (ground, painted) = {
             let _style = styled(Style::DEFAULT);
             ZOOM.with(|z| z.set(1.0));
@@ -6807,7 +6824,7 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0x62D3_A866_6B93_1B5D));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0x4547_FF9F_15EC_F942, 0x8234_00B2_9196_F944));
     }
 
     #[test]
@@ -7153,17 +7170,18 @@ mod tests {
 
     #[test]
     fn the_skip_table_follows_the_bristles_noise() {
-        // Stratify the original lattice along all three axes: 65,536 samples per entry instead of 4,194,304.
+        // Stratify the original lattice along all four axes: 65,536 samples per entry instead of 16,777,216.
         // Allow half a percentage point of coverage for sampling error.
         for i in [9, 12, 16, 20] {
             let dry_k = i as f32 / 20.0;
             let mut sum = 0.0;
             for id in (0..256).step_by(8) {
                 for b in (-8..56).step_by(2) {
-                    let r3 = hf(id ^ 0xAA, b as u32);
-                    for u in (-128..128).step_by(4) {
-                        let n = noise(u as f32 / 5.0 + 37.0 * r3, b as f32 * 3.7, id ^ 9);
-                        sum += f64::from(1.0 - smooth(0.45, 0.8, dry_k * (0.35 + 0.65 * n)));
+                    for j in 0..4 {
+                        for u in (-128..128).step_by(16) {
+                            let n = noise(u as f32 / 10.0, b as f32 + j as f32 / 4.0, id ^ 9);
+                            sum += f64::from(1.0 - smooth(0.45, 0.8, dry_k * (0.35 + 0.65 * n)));
+                        }
                     }
                 }
             }
@@ -7186,6 +7204,116 @@ mod tests {
     }
 
     const LIFT_SEEDS: std::ops::Range<u32> = 1000..1016;
+
+    // The share of the coverage change between neighbours `steps` apart (both in the zone) that happens in single
+    // steps of more than half the paint (|d| > 0.5): blocky edges score high, frayed ones low.
+    fn hard_step_share(cov: &[f32], w: usize, steps: &[(usize, usize)], zone: impl Fn(usize, usize) -> bool) -> f64 {
+        let (mut hard, mut all) = (0.0f64, 0.0f64);
+        for i in 0..cov.len() {
+            let (x, y) = (i % w, i / w);
+            if !zone(x, y) {
+                continue;
+            }
+            for (nx, ny) in steps.iter().map(|&(dx, dy)| (x + dx, y + dy)) {
+                if nx < w && ny * w + nx < cov.len() && zone(nx, ny) {
+                    let d = f64::from(cov[i].clamp(0.0, 1.0) - cov[ny * w + nx].clamp(0.0, 1.0)).abs();
+                    all += d;
+                    if d > 0.5 {
+                        hard += d;
+                    }
+                }
+            }
+        }
+        hard / all
+    }
+
+    fn lift_over_set_paint_share(seed: u32, steps: &[(usize, usize)]) -> f64 {
+        let mut p = lift_ground();
+        p.dry();
+        p.keep_coverage();
+        let flat = Sweep { load: 0.6, ..Sweep::new(Tool::Flat, Width::Even(30.0), [110., 123., 148.].map(|v| v / 255.), seed) };
+        for s in sweep_path(&[[40.0, 64.0], [240.0, 64.0]], &flat) {
+            p.stroke(&s, None);
+        }
+        let w = p.size()[0];
+        hard_step_share(p.coverage().unwrap(), w, steps, |x, y| {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            (240.0 - 45.0..=240.0 + 7.5).contains(&fx) && (fy - 64.0).abs() <= 12.0
+        })
+    }
+
+    fn mean_share(f: impl Fn(u32) -> f64) -> f64 {
+        LIFT_SEEDS.map(f).sum::<f64>() / LIFT_SEEDS.len() as f64
+    }
+
+    #[test]
+    fn a_lift_off_over_set_paint_frays_without_square_steps() {
+        let _style = styled(Style::DEFAULT);
+        // Paintings-C11. Share of the coverage change in hard steps over the last 45 px of a flat lifting off
+        // set paint, mean of 16 seeds: main .324, continuous .090: bar .207.
+        let share = mean_share(|seed| lift_over_set_paint_share(seed, &[(1, 0), (0, 1)]));
+        assert!(share < 0.207, "hard-step share {share:.3}");
+        // Across the stroke only (the bristles' sides): main .525, continuous .133, and .301 with the skip noise
+        // read per bristle again (each bristle its own row, tips still blended): bar .217, between the last two.
+        let across = mean_share(|seed| lift_over_set_paint_share(seed, &[(0, 1)]));
+        assert!(across < 0.217, "hard-step share across the stroke {across:.3}");
+    }
+
+    fn knife_share(seed: u32) -> f64 {
+        let mut p = Painting::with_size(360, 240, [0.16, 0.15, 0.13]);
+        p.keep_coverage();
+        let knife = Sweep { load: 1.0, ..Sweep::new(Tool::Knife, Width::Even(40.0), [0.91, 0.89, 0.84], seed) };
+        let (dx, dy) = (30.0f32.to_radians().cos(), 30.0f32.to_radians().sin());
+        let (a, b) = ([180.0 - 150.0 * dx, 120.0 - 150.0 * dy], [180.0 + 150.0 * dx, 120.0 + 150.0 * dy]);
+        for s in sweep_path(&[a, b], &knife) {
+            p.stroke(&s, None);
+        }
+        let w = p.size()[0];
+        hard_step_share(p.coverage().unwrap(), w, &[(1, 0), (0, 1)], |x, y| {
+            let (rx, ry) = (x as f32 + 0.5 - a[0], y as f32 + 0.5 - a[1]);
+            let (t, v) = (rx * dx + ry * dy, -rx * dy + ry * dx);
+            (60.0..=240.0).contains(&t) && v.abs() <= 16.0
+        })
+    }
+
+    #[test]
+    fn a_knife_breaks_along_its_drag_not_in_cells() {
+        let _style = styled(Style::DEFAULT);
+        // Paintings-C11. Share of the coverage change in hard steps over the middle 60% of a 300 px knife drag at
+        // 30 degrees, mean of 16 seeds: main .517, continuous .335: bar .426.
+        let share = mean_share(knife_share);
+        assert!(share < 0.426, "hard-step share {share:.3}");
+    }
+
+    // The coverage window at `at` (size 256 x 128) of the lift-off stroke laid on a plain canvas of `canvas` size,
+    // after another stroke if `other`.
+    fn lone_stroke_window(seed: u32, canvas: [usize; 2], at: [f32; 2], other: bool) -> Vec<f32> {
+        let mut p = Painting::with_size(canvas[0], canvas[1], CREAM);
+        p.keep_coverage();
+        let flat = |seed| Sweep { load: 0.6, ..Sweep::new(Tool::Flat, Width::Even(30.0), [110., 123., 148.].map(|v| v / 255.), seed) };
+        if other {
+            for s in sweep_path(&[[10.0, 170.0], [300.0, 170.0]], &flat(7)) {
+                p.stroke(&s, None);
+            }
+        }
+        for s in sweep_path(&[[40.0 + at[0], 64.0 + at[1]], [240.0 + at[0], 64.0 + at[1]]], &flat(seed)) {
+            p.stroke(&s, None);
+        }
+        let cov = p.coverage().unwrap();
+        let (ox, oy) = (at[0] as usize, at[1] as usize);
+        (0..128).flat_map(|y| cov[(y + oy) * canvas[0] + ox..(y + oy) * canvas[0] + ox + 256].to_vec()).collect()
+    }
+
+    #[test]
+    fn a_strokes_breakup_depends_only_on_its_seed_and_shape() {
+        let _style = styled(Style::DEFAULT);
+        for seed in 1000..1004 {
+            let alone = lone_stroke_window(seed, [256, 128], [0.0, 0.0], false);
+            let moved = lone_stroke_window(seed, [320, 192], [37.0, 21.0], true);
+            assert!(alone.iter().any(|&a| a > 0.0), "seed {seed}: the stroke laid nothing");
+            assert!(alone.iter().zip(&moved).all(|(a, b)| a.to_bits() == b.to_bits()), "seed {seed}: the breakup changed with where the stroke lies");
+        }
+    }
 
     fn lift_touch(tool: Tool, width: usize, length: f32, wet: f32, seed: u32) -> Stroke {
         let rows = width / 2;
@@ -7300,7 +7428,8 @@ mod tests {
         for s in sweep_path(&[[4.0, 46.0], [252.0, 46.0]], &drag) {
             p.stroke(&s, None);
         }
-        assert_eq!(paint_fingerprint(&p), 0x1e76_02e0_2308_d6ae);
+        // New fingerprint with the continuous breakup (paintings-C11).
+        assert_eq!(paint_fingerprint(&p), 0xe131_68a9_2f05_5ac8);
     }
 
     #[test]
@@ -7309,7 +7438,8 @@ mod tests {
         let (mut p, touch) = dark_band_and_light_touch(0.0);
         p.dry();
         p.stroke(&Stroke { wet: 0.8, ..touch }, None);
-        assert_eq!(paint_fingerprint(&p), 0x913d_d4ab_e55f_e73d);
+        // New fingerprint with the continuous breakup (paintings-C11).
+        assert_eq!(paint_fingerprint(&p), 0xc85c_4636_c637_60cb);
     }
 
     #[test]
