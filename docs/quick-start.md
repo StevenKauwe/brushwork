@@ -17,7 +17,9 @@ REF=docs/paintings/stacks-of-wheat/reference.jpg      # Monet, 1200 x 772
 The reference is Monet's *Stacks of Wheat (End of Summer)*, so the profile is
 [`handling/monet.json`](handling/monet.json), period `1880s-1890s`: its `grounds`, `pigments`, `palettes`, `brushes`
 and `passes` are what the program copies from, and its lesson [`handling/monet.md`](handling/monet.md) says why. The
-canvas is 600 x 386, the reference's aspect at half size: `impression` compares at the reference's aspect, so keep
+With no profile for your painter, take the nearest by period and handling (an 1860s plein-air
+sketch: Monet `1860s-1870s`) and say so in the notes; without `--profile`, `compare` judges at 30 degrees, or give
+`--view-deg`. The canvas is 600 x 386, the reference's aspect at half size: `impression` compares at the reference's aspect, so keep
 it (or crop the reference to the canvas's).
 
 ## 1 · Read the reference and measure it
@@ -44,7 +46,9 @@ Copy the profile's ground and pigments into `palette` (names with spaces and bra
 `French ultramarine (masstone)`, are valid palette keys, so copy them as they are), name each mixture for what it paints, take brushes from the
 profile, and trace the masses as `regions` (half the reference's coordinates, since the canvas is half size). Two
 passes, as the profile orders them:
-- **lay-in**: one `fill` per mass with the `lay-in flat` brush;
+- **lay-in**: one `fill` per mass with the `lay-in flat` brush. A fill's strokes are `length` long, 4 x `width` by
+  default, so a 26 px lay-in lays 104 px sweeps; set `length` for shorter ones. With `edge: "lost"` the strokes thin
+  out across the region's `feather`, so a narrow region can be mostly feather: lay its fill `kept`, or two coats;
 - **touches** (`"dry": true`, a second session): a clipped `scatter` of `tache` touches on the field, and of
   `crust touch` (load 2.5) on each stack along a `radial` field from its apex.
 
@@ -79,7 +83,7 @@ rendering the painting, put the palette in a scratch program with one stroke per
 after it, and `expand` it:
 
 ```json
-{"format": "brushwork-program/1", "canvas": {"width": 120, "height": 40, "ground": "#808080"},
+{"format": "brushwork-program/1", "canvas": {"width": 120, "height": 40, "ground": "#808080", "varnish": 1.05, "body": 0.8},
  "palette": {"...": "the program's palette"},
  "passes": [
   {"name": "stack light", "items": [{"stroke": {"seed": 1, "tool": "flat", "width": 30, "path": [[20, 5], [20, 35]], "color": "stack light"}}]},
@@ -87,7 +91,7 @@ after it, and `expand` it:
  ]}
 ```
 
-Paste the program's palette in. `$P expand swatches.json | grep -E '"name"|"color"'` prints each name over its hex (`stack light` is `#a36f67`);
+Paste the program's palette in, and its canvas's `varnish` and `body` (varnish multiplies chroma). `$P expand swatches.json | grep -E '"name"|"color"'` prints each name over its hex (`stack light` is `#a36f67`);
 `render` it and `$I sample swatches.png 10,10,30,30 50,10,70,30` gives each one's L* as painted.
 
 Result: colour .30, value .48, handling .65; sky ΔE 5.8, stack 4.9. Handling fell .05, so the record leads with that

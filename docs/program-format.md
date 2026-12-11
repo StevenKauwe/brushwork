@@ -2,6 +2,10 @@
 
 A program describes a canvas and an ordered series of passes. The CPU renderer expands each pass into whole brushstrokes, lays their pieces in order and lights the paint. Coordinates and lengths are in canvas pixels. The origin is the top left, x increases to the right and y increases down. Angles are in degrees, measured from positive x.
 
+For a first program you need the document and canvas, colours, brushes and regions, the explicit stroke, and the fill
+and scatter tables; the formulas under them and [Figures](#figures) (heads) can wait. A worked example is in
+[quick-start.md](quick-start.md).
+
 ## Document and canvas
 
 | Field | Type and meaning | Default or limit |
