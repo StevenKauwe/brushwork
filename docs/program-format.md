@@ -48,7 +48,7 @@ All fields in a named brush are optional. A stroke or generator may name one wit
 
 A region has required `points`, an array of 3 through 4096 `[x,y]` number pairs, and optional `feather`, a nonnegative distance in pixels (default 0). The last vertex connects to the first. A region reference accepts its name or the inline object.
 
-Coverage uses the even–odd crossing rule. With zero feather it is 1 inside and 0 outside. With positive feather, let `d` be the distance to the nearest polygon segment, positive inside and negative outside. Set `t = clamp(0.5 + d / (2 × feather), 0, 1)`. Coverage is `t × t × (3 − 2 × t)`, reaching 0 and 1 one feather distance from the edge. Clip masks sample this at pixel centres in the feathered bounds intersected with the canvas. Pieces using the same region share its mask.
+Coverage uses the even–odd crossing rule. A hole traced inside the outer ring (through a slit) is cut out, but any part of it that lies outside the outer ring is filled: crop holes to the outer ring. With zero feather it is 1 inside and 0 outside. With positive feather, let `d` be the distance to the nearest polygon segment, positive inside and negative outside. Set `t = clamp(0.5 + d / (2 × feather), 0, 1)`. Coverage is `t × t × (3 − 2 × t)`, reaching 0 and 1 one feather distance from the edge. Clip masks sample this at pixel centres in the feathered bounds intersected with the canvas. Pieces using the same region share its mask.
 
 ## Explicit stroke
 

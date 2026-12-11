@@ -4,13 +4,36 @@ use std::process::ExitCode;
 
 use image::{ImageFormat, RgbImage};
 use impression::{Options, SampleStats, compare, compare_with_diagnostic, coordinate_grid, sample};
+use serde_json::Value;
 
-const USAGE: &str = "usage: impression compare <reference> <painting> [--view-deg D] [--grid C] [--json <out.json>] [--diag <out.png>]
+const USAGE: &str =
+    "usage: impression compare <reference> <painting> [--profile <handling.json>] [--view-deg D] [--grid C] [--json <out.json>] [--diag <out.png>]
        impression grid <image> <out.png> --width W [--step S]
        impression sample <image> <area> [<area> ...] [--against <other>] [--clusters K] [--grid CxR] [--json <out.json>]";
 
 fn read(path: &Path) -> Result<RgbImage, String> {
     Ok(image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgb8())
+}
+
+fn read_profile_view_deg(path: &Path) -> Result<f64, String> {
+    #[derive(Default, serde::Deserialize)]
+    #[serde(default)]
+    struct Profile {
+        format: Value,
+        view_deg: Value,
+    }
+
+    let error = |message: &str| format!("--profile {}: {message}", path.display());
+    let input = std::fs::read_to_string(path).map_err(|e| error(&e.to_string()))?;
+    // Serde also accepts positional arrays for structs.
+    if !input.trim_ascii_start().starts_with('{') {
+        return Err(error("expected a JSON object"));
+    }
+    let profile: Profile = serde_json::from_str(&input).map_err(|e| error(&e.to_string()))?;
+    if !profile.format.as_str().is_some_and(|s| s.starts_with("handling-profile/")) {
+        return Err(error("format must be a string starting with handling-profile/"));
+    }
+    profile.view_deg.as_f64().filter(|d| d.is_finite() && *d > 0.0).ok_or_else(|| error("view_deg must be a positive number"))
 }
 
 fn png(image: &RgbImage, path: &Path) -> Result<(), String> {
@@ -86,15 +109,24 @@ fn run(args: &[OsString]) -> Result<(), String> {
         Some("compare") => {
             let mut options = Options::default();
             let (mut json, mut diag) = (None, None);
+            let (mut view_deg, mut profile_deg) = (None, None);
             for [flag, v] in pairs {
                 match flag.to_str() {
-                    Some("--view-deg") => options.view_deg = v.to_str().and_then(|s| s.parse().ok()).ok_or("--view-deg requires a number")?,
+                    Some("--view-deg") => view_deg = Some(v.to_str().and_then(|s| s.parse().ok()).ok_or("--view-deg requires a number")?),
+                    Some("--profile") => {
+                        let path = Path::new(v);
+                        if profile_deg.is_some() {
+                            return Err(format!("--profile {}: specified more than once", path.display()));
+                        }
+                        profile_deg = Some(read_profile_view_deg(path)?);
+                    }
                     Some("--grid") => options.grid = integer(v, "--grid")?,
                     Some("--json") => json = Some(Path::new(v)),
                     Some("--diag") => diag = Some(Path::new(v)),
                     _ => return Err(USAGE.into()),
                 }
             }
+            options.view_deg = view_deg.or(profile_deg).unwrap_or(options.view_deg);
             let (reference, painting) = (read(first)?, read(second)?);
             let report = if let Some(path) = diag {
                 let (report, diagnostic) = compare_with_diagnostic(&reference, &painting, &options)?;

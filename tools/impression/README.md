@@ -1,8 +1,12 @@
 # impression
 
-`impression compare <reference> <painting> [--view-deg D] [--grid C] [--json <out.json>] [--diag <out.png>]` scores
-a painting's colour, value and handling against its reference. It prints a JSON report and can save a diagnostic
-image.
+## compare
+
+`impression compare <reference> <painting> [--profile <handling.json>] [--view-deg D] [--grid C] [--json <out.json>] [--diag <out.png>]`
+scores a painting's colour, value and handling against its reference. It prints a JSON report and can save a diagnostic image.
+
+`--profile <handling.json>` reads the viewing angle from the handling profile's `view_deg`. An explicit `--view-deg`
+overrides the profile in either flag order. With neither flag, the viewing angle is 30 degrees.
 
 ## sample
 
