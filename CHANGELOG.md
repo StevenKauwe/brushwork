@@ -17,6 +17,9 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   browser input bounded. Tiny stamps expand padding rather than clip minimum-width bristles or rims.
 - **No oil pixel changes:** this is an opt-in planner, separate from the existing CPU/GPU engines. The existing
   example frame's PNG hashes identically before and after; no engine, shader or painter formulas changed.
+- **Oil pixel changes (films):** A frame's shapes are blocked in first with a lean, broad layer of their own
+  colour. Their body strokes turn along the shape only near its edge, and the cut-in band round each shape is
+  gone. The photo painters (`paint_body`, `run_photo` and the fast photo painter) are byte-identical.
 
 ## Known, for 0.7
 
