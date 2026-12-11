@@ -71,20 +71,28 @@ Every supplied width must be greater than 0 and at most 1200 px, including point
 
 Both generators require an unsigned 32-bit `seed` and a named or inline `region` and take the same brush settings as a stroke. Supply exactly one of `color` or `colors`. The latter is a nonempty array of `[colour, weight]` pairs with positive numeric weights. Each kept cell picks one colour in proportion to those weights. The optional `alt` colour applies to the `alt_share` fraction of each stroke's bristles and defaults to that stroke's main colour.
 
-Supply a numeric `angle` or a nonempty `flow` array of `[x,y,angle]` anchors. Omitting both gives an angle of 0. For flow, double the anchor angles, average their unit vectors with weights equal to inverse squared distance, then halve the angle of the sum. At an anchor position only the coincident anchors contribute. Doubling makes a stroke axis at 179 degrees close to one at 1 degree. Both generators take a nonnegative numeric `angle_jitter` in degrees (default 0), sampled symmetrically about the direction at the centre.
+A numeric `angle`, a nonempty `flow` array of `[x,y,angle]` anchors, and a `field` object are mutually exclusive direction sources. The default angle is 0. For flow, double the anchor angles, average their unit vectors with weights equal to inverse squared distance, then halve the angle of the sum. At an anchor position only the coincident anchors contribute. Doubling makes a stroke axis at 179 degrees close to one at 1 degree.
+
+A `field` supplies an axis at every point. For `{"around":[cx,cy],"squash":k}` and `{"radial":[cx,cy],"squash":k}`, let `dx = x − cx` and `dy = y − cy`. The first field follows tangents to the ellipses `dx² + (dy/k)² = R²` at angle `atan2(k × dx, −dy/k)`. The second follows their normals at `atan2(dy/k², dx)`. Both give angle 0 at the centre. The optional `squash` is finite and positive, with default 1. For `{"outline":"along"}`, let θ be each polygon edge's angle and d the distance from the point to that finite segment. Sum `(cos(2θ), sin(2θ)) / (d² + 1)` over all nonzero-length edges, including the closing edge. The axis is half the angle of the sum. `{"outline":"across"}` adds 90°.
+
+Both generators take a nonnegative `angle_jitter` in degrees (default 0). Add `signed(3) × angle_jitter` to the axis, using the same sample throughout a stroke. With `follow` set to true (default false), trace from the cell centre in both directions. Use the sampled length and width to set `n = clamp(ceil((length/2) / width), 1, 4)` and step size `h = (length/2) / n`. The initial heading is the jittered centre axis for the forward trace and its negation for the backward trace. At each step, align the jittered unit axis at the current point with the previous step's heading by reversing it if their dot product is negative. Take a half-step along that axis to find the midpoint. Align the jittered axis there with the same previous heading, then advance the full `h` from the original point along the midpoint heading. Use this advance as the heading for the next step. After n steps each way, reverse the backward points and append the centre and forward points, giving `2n + 1` points in drawing order.
 
 ### Fill
 
 | Field | Type and meaning | Default or limit |
 | --- | --- | --- |
-| `width` | Even sweep width in pixels | Required, greater than 0 through 1200 |
+| `width` | Nominal sweep width in pixels | Required, greater than 0 through 1200 |
+| `width_jitter` | Maximum fractional width variation per sweep | 0, from 0 to 0.9 |
 | `spacing` | Row pitch in pixels | 0.75 × width, positive |
 | `length` | Cell length and nominal sweep length in pixels | 4 × width, positive |
 | `length_jitter` | Maximum fractional length variation | 0.25, from 0 to 1 |
-| `wobble` | Maximum perpendicular displacement of the middle point in pixels | 0, nonnegative |
-| `clip` | Boolean applying the generating region to the whole sweep | True |
+| `wobble` | Maximum perpendicular displacement at the middle of the sweep, in pixels | 0, nonnegative |
+| `edge` | Centre retention across the outline, `"kept"` or `"lost"` | `"kept"` |
+| `clip` | Boolean applying the generating region to the whole sweep | True with `"kept"`, false with `"lost"` |
 
-Rotate canvas coordinates by the negative base angle. For flow, the base angle is half the angle of the unweighted sum of the doubled-angle anchor vectors. Cover the projected region bounds with cells `length` wide and `spacing` high. Odd rows shift half a cell in the positive along direction. Jitter each cell centre by up to 0.25 cell along and 0.15 cell across. Keep centres with coverage at least 0.5. The endpoints are half a sampled length either side of the centre along the direction with angle jitter. The third point, between those endpoints, is the centre displaced by up to `wobble` perpendicular to the sweep.
+Rotate canvas coordinates by the negative base angle. For flow, the base angle is half the angle of the unweighted sum of the doubled-angle anchor vectors. Every `field` has base angle 0. Cover the projected region bounds with cells `length` wide and `spacing` high. Odd rows shift half a cell in the positive along direction. Jitter each cell centre by up to 0.25 cell along and 0.15 cell across. A kept edge accepts centres with coverage at least 0.5. A lost edge extends the bounds by `feather` on all sides before projection and accepts a centre when `unit(31) < coverage(centre)`. Strokes thin out through the feather band and can straddle the outline. An explicit `clip` overrides either edge's default.
+
+Each sweep has width `width × (1 + signed(30) × width_jitter)`, subject to the 1200 px width limit above. Default spacing and length use the nominal width. With `follow` false, the two endpoints sit half a sampled length either side of the centre along the jittered direction. Displace the middle point by `w = signed(5) × wobble` along the left normal. With `follow` true, trace the path first. At each interior point i, displace it by `w × sin(π × i / (2n))` along the local left normal `(−uy, ux)`, where `(ux, uy)` is its jittered unit axis oriented in drawing order. The endpoints stay on the trace.
 
 ### Scatter
 
@@ -99,13 +107,13 @@ Rotate canvas coordinates by the negative base angle. For flow, the base angle i
 | `clump` | Object with a feature `size` in pixels and an `amount` controlling how strongly touches gather | Optional. Both numbers are required, with `size > 0` and `amount` from 0 to 1 |
 | `clip` | Boolean applying the generating region to each touch | False |
 
-Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre) × m`, where `m` is 1 without clumping. For the uniform sample `u` from channel 4, the width is `min + (max − min) × u^size_bias`. At bias 1, use `u` directly. Aspect and bend are uniform in their ranges. Two endpoints sit half a length from the centre along the sampled direction, with length equal to width times aspect.
+Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre) × m`, where `m` is 1 without clumping. For the uniform sample `u` from channel 4, the width is `min + (max − min) × u^size_bias`. At bias 1, use `u` directly. Aspect and bend are uniform in their ranges. Length equals width times aspect. With `follow` false, two endpoints sit half a length from the centre along the sampled direction. With `follow` true, trace using that width and length.
 
 For clumping, evaluate two octaves at the jittered canvas centre `[x,y]` in double precision. In an octave with scale `s` and channel `k`, set `gx = x / s`, `gy = y / s`, `X = floor(gx)` and `Y = floor(gy)`. Each integer lattice corner `(i,j)` has value `(h(seed XOR 0x6C756D70,i,j,k) >> 8) / 16777216`. Bilinearly interpolate the four corners from `(X,Y)` to `(X+1,Y+1)`, first across x and then along y, with weights `smooth(gx − X)` and `smooth(gy − Y)`, where `smooth(t) = t × t × (3 − 2 × t)`. Combine the samples as `c = (octave(size,21) + 0.35 × octave(size / 2.1,22)) / 1.35`. Set `t = clamp((c − 0.42) / (0.58 − 0.42), 0, 1)` and `m = 1 − amount + amount × smooth(t)`. The same seed gives the same clumps wherever regions overlap. Average density falls by a fraction of about `amount / 2`, so raise `density` to compensate.
 
 ### Cell identity and order
 
-Integer cell indices `i` (along) and `j` (across) are relative to the canvas origin, including for polygons extending above or left of it. A generator may examine up to 4,000,000 cells. The same seed and indices reproduce every choice in a cell that survives a region edit. When clipping is enabled its mask follows the edited polygon.
+Integer cell indices `i` (along) and `j` (across) are relative to the canvas origin, including for polygons extending above or left of it. A generator may examine up to 4,000,000 cells. The same seed and indices reproduce every hash sample in a cell that survives a region edit. Outline directions and clip masks follow the edited polygon.
 
 The hash `h(seed,i,j,k)` uses the engine's 32-bit mixing steps. All arithmetic wraps modulo 2³². The indices contribute their low 32 bits.
 
@@ -120,7 +128,7 @@ b = mix(a XOR (j × 0x85EBCA6B))
 h = mix(b XOR (k × 0xC2B2AE35))
 ```
 
-Channel 0 gives the stroke seed. For a random sample use `(h >> 8) / 16777216`, in [0,1). Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length and 5 for wobble. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Its clump octaves use channels 21 and 22, indexed by lattice corner with `seed XOR 0x6C756D70`. Channel 7 picks a colour. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
+Channel 0 gives the stroke seed. For a random sample use `unit(k) = (h >> 8) / 16777216`, in [0,1), and `signed(k) = 2 × unit(k) − 1`. Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length, 5 for wobble, 30 for width jitter and 31 for lost-edge retention. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Its clump octaves use channels 21 and 22, indexed by lattice corner with `seed XOR 0x6C756D70`. Channel 7 picks a colour. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
 
 ## Rendering and commands
 
@@ -180,5 +188,23 @@ Checked-in paintings live in `docs/paintings/<name>/program.json`. Their sibling
                    "bend": [-0.2, 0.2], "density": 0.6, "color": "ochre"}}
     ]}
   ]
+}
+```
+
+### Crossed fills on a dome
+
+The first fill lays warm strokes along the normals of ellipses centred above the crown at `[120,24]`. The second crosses them with cooler strokes tangent to the same ellipses. Both thin out across the dome's 10 px feather.
+
+```json
+{
+  "format": "brushwork-program/1",
+  "canvas": {"width": 240, "height": 170, "ground": "#aaa99b"},
+  "regions": {"dome": {"points": [[28,142],[39,104],[66,72],[95,57],[120,52],[145,57],[174,72],[201,104],[212,142]], "feather": 10}},
+  "passes": [{"name": "dome", "items": [
+    {"fill": {"seed": 3, "region": "dome", "tool": "filbert", "color": "#caa781", "width": 10,
+              "field": {"radial": [120,24], "squash": 0.6}, "follow": true, "edge": "lost"}},
+    {"fill": {"seed": 7, "region": "dome", "tool": "filbert", "color": "#959ab0", "width": 5, "length": 40, "spacing": 12,
+              "field": {"around": [120,24], "squash": 0.6}, "follow": true, "edge": "lost"}}
+  ]}]
 }
 ```
