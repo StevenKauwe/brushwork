@@ -101,6 +101,16 @@ scattered ones cannot.
   different seeds, or split the area into patches of one angle each.
 - The canvas weave is lit on an irregular grain in program paintings, so `weave` up to about 0.12 reads as canvas,
   not hatching. Use it where the photograph's surface shows the canvas through thin paint.
+- A `field` `around` a centre with `follow`, over a whole round region, prints concentric rings: a bullseye on a
+  head of hair, a whorl in a stack. Use `around` for rims and bands round a form, and lay the mass itself on a flow
+  or in a few curved explicit strokes.
+- A feathered region that feeds a `scatter` without `clip` lets touches hang past its edge, and abutting zones get
+  hairy halos. Clip scatters that tile a form, or overlap the zones and lose the seam with a pass across it.
+- A `scatter`'s `density` stops at 1. For more touches inside each clump, lower `spacing`; for fewer clumps, set
+  `clump.coverage` (once it lands) rather than thinning `density`, which thins the clumps too.
+- To measure a passage, use `impression sample <image> <box or poly:...> --against <reference> --clusters 3`. A mean
+  can be right while the passage is wrong: the clusters show whether his light, dark and middle are there, or
+  averaged into one colour.
 - Scratch files go in your own work folder, never a shared temporary path.
 - Try brushes and mixtures on small test programs (a 300 px canvas renders in milliseconds); `expand` prints every
   colour resolved to hex. Tests are not revisions.
