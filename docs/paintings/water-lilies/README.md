@@ -25,7 +25,7 @@ Scores against `reference.jpg` at the profile's 15°:
 
 | colour | value | handling | overall |
 |---|---|---|---|
-| .438 | .561 | .821 | .618 |
+| .438 | .561 | .820 | .618 |
 
 Handling fell from .823 to .821 with the lift-off melt (U14): impression counts the comb of hard bristle-end steps the melt removed as mark texture (ledger paintings-B14).
 
