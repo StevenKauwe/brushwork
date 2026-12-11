@@ -268,6 +268,65 @@ fn scatter_clumps_gather_touches() {
 }
 
 #[test]
+fn clump_coverage_half_is_the_default() {
+    let mut p = square_scatter(240, [2, 5]);
+    p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1});
+    let default = serde_json::to_vec_pretty(&read(&p).expanded_program()).unwrap();
+    p["passes"][0]["items"][0]["scatter"]["clump"]["coverage"] = json!(0.5);
+    let half = read(&p);
+    assert_eq!(serde_json::to_value(&half).unwrap()["passes"][0]["items"][0]["scatter"]["clump"]["coverage"], json!(0.5));
+    assert!(default == serde_json::to_vec_pretty(&half.expanded_program()).unwrap(), "explicit half coverage changed the expanded bytes");
+}
+
+#[test]
+fn clump_coverage_sets_the_clumped_share() {
+    let side = 1200;
+    let spacing = 4;
+    let mut p = square_scatter(side, [2, 5]);
+    p["passes"][0]["items"][0]["scatter"]["spacing"] = json!(spacing);
+    p["passes"][0]["items"][0]["scatter"]["density"] = json!(1);
+    let cells = (side / spacing).pow(2);
+    for coverage in [0.1, 0.3, 0.7, 0.9] {
+        p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1,"coverage":coverage});
+        let kept = strokes(&p).len();
+        let share = kept as f64 / f64::from(cells);
+        eprintln!("coverage {coverage:.2} kept {kept}/{cells} touches ({share:.6})");
+        assert!((share - coverage).abs() <= 0.04, "coverage {coverage} kept a share of {share}");
+    }
+}
+
+#[test]
+fn clump_coverage_interpolates_at_both_ends_of_the_table() {
+    let mut p = square_scatter(240, [2, 5]);
+    p["passes"][0]["items"][0]["scatter"]["spacing"] = json!(4);
+    // Reference counts use the endpoint quantiles and their linearly interpolated midpoints.
+    for (coverage, expected) in [(0.05, 107), (0.075, 167), (0.925, 3296), (0.95, 3395)] {
+        p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1,"coverage":coverage});
+        assert_eq!(strokes(&p).len(), expected, "coverage {coverage}");
+    }
+}
+
+#[test]
+fn sparse_clumps_keep_their_density() {
+    // This 60 px square lies in the first lattice cell of both octaves. For this seed
+    // their corner minima exceed 0.8988 and 0.5743, so c >= 0.8146 throughout the square.
+    // That clears the upper window edge q(0.90) + 0.08, giving a multiplier of 1 everywhere.
+    let side = 60;
+    let mut p = square_scatter(side, [2, 5]);
+    let s = &mut p["passes"][0]["items"][0]["scatter"];
+    s["seed"] = json!(103825);
+    s["spacing"] = json!(2);
+    s["density"] = json!(1);
+    let density = |p: &Value| strokes(p).len() as f64 / f64::from(side * side);
+    let unclumped = density(&p);
+    assert_eq!(unclumped, 0.25);
+    p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":128,"amount":1,"coverage":0.1});
+    let inside = density(&p);
+    eprintln!("touches per square pixel, clump interior {inside}, unclumped {unclumped}");
+    assert!((inside - unclumped).abs() <= 0.1 * unclumped);
+}
+
+#[test]
 fn clump_octaves_select_cells_on_both_sides_of_the_origin() {
     let mut p = program(json!([scatter()]));
     p["regions"]["area"]["points"] = json!([[-16, -16], [16, -16], [16, 16], [-16, 16]]);

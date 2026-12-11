@@ -303,6 +303,13 @@ fn clump_amount_rejects_an_array() {
 }
 
 #[test]
+fn clump_coverage_requires_a_finite_number_in_range() {
+    for coverage in [json!(0.01), json!(0.99), json!(1e40), json!("0.5"), Value::Null] {
+        invalid_scatter("clump", json!({"size":60,"amount":1,"coverage":coverage}), "clump.coverage");
+    }
+}
+
+#[test]
 fn size_bias_must_be_positive() {
     invalid_scatter("size_bias", json!(0), "size_bias");
 }
@@ -319,7 +326,7 @@ fn size_bias_rejects_an_object() {
 
 #[test]
 fn clump_rejects_unknown_keys() {
-    invalid_scatter("clump", json!({"size":60,"amount":1,"bogus":0}), "clump.bogus");
+    invalid_scatter("clump", json!({"size":60,"amount":1,"coverage":0.5,"bogus":0}), "clump.bogus");
 }
 
 #[test]
