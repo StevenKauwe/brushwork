@@ -15,13 +15,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
-use brushwork::{PaintObserver, Painting};
+use brushwork::{FormLight, PaintObserver, Painting};
 use brushwork_paint::Item;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
 
-use crate::scene::{self, Mark};
+use crate::scene::{self, Kind, Mark, Shape};
 
 thread_local! {
     /// The last progress posted, so the page gets a message per 2 % rather than per shape.
@@ -54,32 +54,62 @@ fn rgba(rgb: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The marks still to paint. The film paints each shape and the observer lays the strokes that follow it.
-struct Strokes<'a>(&'a [Mark]);
+/// Even-odd containment of a piece's centre in a page outline, both in canvas pixels.
+fn contains(pts: &[[f64; 2]], q: [f32; 2]) -> bool {
+    let [x, y] = q.map(f64::from);
+    let mut inside = false;
+    for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+        if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// The film paints each shape and the observer lays the strokes that follow it.
+struct Strokes<'a> {
+    remaining: &'a [Mark],
+    painted: Vec<(&'a Shape, Option<FormLight>)>,
+}
 
 impl PaintObserver for Strokes<'_> {
     fn begin(&mut self, painting: &mut Painting) {
         // (a shape of fewer than three points is never recorded, so no item will come for it: pass over it, or the
         // strokes after it would wait for it and never be laid)
-        loop {
-            match self.0.split_first() {
-                Some((Mark::Stroke(stroke), rest)) => {
-                    stroke.lay(painting);
-                    self.0 = rest;
+        while let Some((mark, rest)) = self.remaining.split_first() {
+            match mark {
+                Mark::Stroke(stroke) => {
+                    stroke.lay_lit(painting, &|q, col| {
+                        self.painted
+                            .iter()
+                            .rev()
+                            .find(|(shape, _)| shape.kind != Kind::Shadow && contains(&shape.pts, q))
+                            .and_then(|(_, light)| light.as_ref())
+                            .map_or(col, |light| light.lit(col, q))
+                    });
                 }
-                Some((Mark::Shape(shape), rest)) if shape.pts.len() < 3 => self.0 = rest,
-                _ => break,
+                Mark::Glint(stroke) => {
+                    stroke.lay(painting);
+                }
+                Mark::Shape(shape) if shape.pts.len() < 3 => {}
+                Mark::Shape(_) => break,
             }
+            self.remaining = rest;
         }
     }
 
     fn before(&mut self, _painting: &Painting, _item: &Item) {}
 
     fn after(&mut self, painting: &mut Painting, item: &Item) {
-        let Some((Mark::Shape(shape), rest)) = self.0.split_first() else { return };
+        self.after_lit(painting, item, None);
+    }
+
+    fn after_lit(&mut self, painting: &mut Painting, item: &Item, light: Option<&FormLight>) {
+        let Some((Mark::Shape(shape), rest)) = self.remaining.split_first() else { return };
         let prefix = if shape.subject { "subject" } else { "ground" };
         if item.family.strip_prefix(prefix).and_then(|id| id.parse().ok()) == Some(shape.id) {
-            self.0 = rest;
+            self.painted.push((shape, light.cloned()));
+            self.remaining = rest;
             self.begin(painting);
         }
     }
@@ -95,7 +125,8 @@ pub fn paint_revealed(marks: Vec<Mark>, light: scene::Light, seed: u32, w: usize
     brushwork::set_style(scene::STYLE);
     let film = scene::film(&marks, light, w as f64);
     let size = [w.min(brushwork::WI), h.min(brushwork::HI)];
-    rgba(&brushwork::paint_frame_revealed(&film, 0.0, seed, [0, 0], size, steps, Some(&mut Strokes(&marks)), &mut |k, rgb| reveal(k, &rgba(rgb))))
+    let mut strokes = Strokes { remaining: &marks, painted: Vec::new() };
+    rgba(&brushwork::paint_frame_revealed(&film, 0.0, seed, [0, 0], size, steps, Some(&mut strokes), &mut |k, rgb| reveal(k, &rgba(rgb))))
 }
 
 /// One paint request from the page.
@@ -189,11 +220,8 @@ async fn paint_request(r: Request) -> (Vec<u8>, &'static str) {
         brushwork::set_backend(brushwork::Backend::Gpu);
         let film = scene::film(&r.marks, r.light, r.w as f64);
         let size = [r.w.min(brushwork::WI), r.h.min(brushwork::HI)];
-        match brushwork::paint_frame_async_revealed(&film, 0.0, r.seed, [0, 0], size, r.steps, Some(&mut Strokes(&r.marks)), &mut |k, rgb| {
-            reveal(k, &rgba(rgb))
-        })
-        .await
-        {
+        let mut strokes = Strokes { remaining: &r.marks, painted: Vec::new() };
+        match brushwork::paint_frame_async_revealed(&film, 0.0, r.seed, [0, 0], size, r.steps, Some(&mut strokes), &mut |k, rgb| reveal(k, &rgba(rgb))).await {
             Ok(rgb) => return (rgba(&rgb), "gpu"),
             Err(why) => {
                 let fails = FAILS.with(|f| f.replace(f.get() + 1)) + 1;
@@ -254,6 +282,139 @@ pub fn worker_start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brushwork_kit::{ell_pts, rect_pts, rgb};
+    use brushwork_program::Brushstroke;
+
+    const SUBJECT: u32 = 0xE8B866;
+    const SUNSET: scene::Light = scene::Light { preset: 1, from: 7 };
+    const SHORT: [f64; 2] = [1120.0, 1280.0];
+    const LONG: [f64; 2] = [620.0, 1300.0];
+    const Y: usize = 560;
+
+    fn probe(col: u32, span: [f64; 2]) -> Brushstroke {
+        probe_at(col, span, Y)
+    }
+
+    fn probe_at(col: u32, [start, end]: [f64; 2], y: usize) -> Brushstroke {
+        let path = (0..=40).map(|i| [start + (end - start) * f64::from(i) / 40.0, y as f64]).collect();
+        let mut stroke = scene::stroke(rgb(col), 48.0, 0x5EED_0001, path);
+        stroke.alt = stroke.color;
+        stroke.brush.pickup = 0.0;
+        stroke
+    }
+
+    fn probe_frame(subject_col: u32, mark: Option<Mark>, light: scene::Light) -> Vec<u8> {
+        probe_frame_with(subject_col, mark.into_iter().collect(), light)
+    }
+
+    /// The probe scene with `strokes` laid after the subject, on the GPU when the tests ask for it
+    /// (`OIL_TEST_BACKEND=gpu` with brushwork's `gpu` feature; run those tests on one thread).
+    fn probe_frame_with(subject_col: u32, strokes: Vec<Mark>, light: scene::Light) -> Vec<u8> {
+        let shape = |id, col, subject, pts| Mark::Shape(Shape { col: rgb(col), subject, outline: false, kind: Kind::Plain, id, pts });
+        let mut marks = vec![
+            shape(1, 0x9DA6C6, false, rect_pts(-60.0, -60.0, 2040.0, 680.0)),
+            shape(2, 0xB78C50, false, rect_pts(-60.0, 600.0, 2040.0, 540.0)),
+            shape(3, subject_col, true, ell_pts(960.0, Y as f64, 440.0, 340.0, 96, 0.0)),
+        ];
+        marks.extend(strokes);
+        let gpu = std::env::var("OIL_TEST_BACKEND").is_ok_and(|v| v == "gpu");
+        if gpu {
+            brushwork::set_backend(brushwork::Backend::Gpu);
+        }
+        let pixels = paint(marks, light, 1, 1920, 1080);
+        brushwork::set_backend(brushwork::Backend::Cpu);
+        pixels
+    }
+
+    /// Mean 8-bit sRGB of the pixels centred within 12 px of this stretch of the horizontal path.
+    fn core_mean(pixels: &[u8], span: [f64; 2], from_pct: u32, to_pct: u32) -> [f64; 3] {
+        core_mean_at(pixels, span, Y, from_pct, to_pct)
+    }
+
+    fn core_mean_at(pixels: &[u8], [start, end]: [f64; 2], row: usize, from_pct: u32, to_pct: u32) -> [f64; 3] {
+        let x = |pct| (start + (end - start) * f64::from(pct) / 100.0).round() as usize;
+        let (left, right) = (x(from_pct), x(to_pct));
+        let mut sum = [0u32; 3];
+        for y in row - 12..row + 12 {
+            let row = &pixels[4 * (y * 1920 + left)..4 * (y * 1920 + right)];
+            for p in row.as_chunks::<4>().0 {
+                for k in 0..3 {
+                    sum[k] += u32::from(p[k]);
+                }
+            }
+        }
+        sum.map(|s| f64::from(s) / (24 * (right - left)) as f64)
+    }
+
+    /// CIE76 between two mean sRGB colours on the 0–255 scale, with the D65 reference white.
+    fn delta_e(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let lab = |rgb: [f64; 3]| {
+            let [r, g, b] = rgb.map(|v| {
+                let s = v / 255.0;
+                if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            });
+            let x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
+            let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
+            let z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
+            let [x, y, z] = [x, y, z].map(|t| if t > 216.0 / 24389.0 { t.cbrt() } else { ((24389.0 / 27.0) * t + 16.0) / 116.0 });
+            [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+        };
+        let (a, b) = (lab(a), lab(b));
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    }
+
+    #[test]
+    fn swatch_strokes_in_shadow_take_the_shadow() {
+        // Three swatches on the form's shadow side, one row each, under three lights. The reference is the form
+        // painted in the swatch: the frame's own light on it there. A frame shape keeps 22 % of its bristles in an
+        // unlit, lighter alt colour (ALT_SHARE), which lifts its shadow side, so a stroke lit all through cannot
+        // match it exactly; lit, it must be at most half as far off as laid unlit, for every swatch and light.
+        // CPU, lit / unlit ΔE for orange, blue, cream: sunset 8.59 / 51.01, 4.77 / 13.81, 12.55 / 32.75; daylight
+        // 8.47 / 51.07, 4.75 / 10.42, 10.11 / 24.30; moonlight 9.84 / 63.83, 4.37 / 12.52, 11.31 / 27.65. The largest
+        // ratio is 0.456 (blue in daylight).
+        const ROWS: [(u32, usize); 3] = [(0xD9663A, 440), (0x3E6E9E, 560), (0xF2EEDC, 680)];
+        for light in [SUNSET, scene::Light { preset: 2, from: 7 }, scene::Light { preset: 0, from: 7 }] {
+            let laid = |glint: bool| {
+                let strokes = ROWS.map(|(col, y)| {
+                    let stroke = probe_at(col, SHORT, y);
+                    if glint { Mark::Glint(stroke) } else { Mark::Stroke(stroke) }
+                });
+                probe_frame_with(SUBJECT, strokes.to_vec(), light)
+            };
+            let (lit, unlit) = (laid(false), laid(true));
+            for (col, y) in ROWS {
+                let reference = core_mean_at(&probe_frame(col, None, light), SHORT, y, 15, 85);
+                let lit_error = delta_e(core_mean_at(&lit, SHORT, y, 15, 85), reference);
+                let unlit_error = delta_e(core_mean_at(&unlit, SHORT, y, 15, 85), reference);
+                assert!(lit_error <= 0.5 * unlit_error, "{col:06X} under {light:?}: ΔE {lit_error} lit, {unlit_error} unlit");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stroke_across_a_form_turns_with_it() {
+        let col = 0x3E6E9E;
+        let painted = probe_frame(SUBJECT, Some(Mark::Stroke(probe(col, LONG))), SUNSET);
+        let reference = probe_frame(col, None, SUNSET);
+        let fifths = [15, 29, 43, 57, 71].map(|from| delta_e(core_mean(&painted, LONG, from, from + 14), core_mean(&reference, LONG, from, from + 14)));
+        let worst = fifths.into_iter().fold(0.0, f64::max);
+        // Worst fifth on the CPU was 4.961306 lit and 14.606305 unlit. The threshold is their midpoint.
+        assert!(worst < 9.783806, "ΔE across the five stretches {fifths:?}");
+    }
+
+    #[test]
+    fn a_glint_is_not_lit() {
+        let stroke = probe(0xF2EEDC, SHORT);
+        let change = |mark: Mark| {
+            let sunset = probe_frame(SUBJECT, Some(mark.clone()), SUNSET);
+            let moonlight = probe_frame(SUBJECT, Some(mark), scene::Light { preset: 0, from: 7 });
+            delta_e(core_mean(&sunset, SHORT, 15, 85), core_mean(&moonlight, SHORT, 15, 85))
+        };
+        let (glint, lit) = (change(Mark::Glint(stroke.clone())), change(Mark::Stroke(stroke)));
+        // CPU sunset-to-moonlight ΔE was 0.094087 for the glint and 20.098663 for the lit stroke.
+        assert!(glint < 10.096375, "glint ΔE between lights {glint}");
+        assert!(lit >= 3.0 * glint, "sunset to moonlight ΔE {glint} for a glint and {lit} for a stroke");
+    }
 
     #[test]
     fn the_page_gets_rgba_at_each_step_and_the_finished_painting() {

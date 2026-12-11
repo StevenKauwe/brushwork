@@ -109,6 +109,38 @@ fn laying_the_expanded_strokes_matches_the_render() {
 }
 
 #[test]
+fn laying_lit_with_no_change_is_laying() {
+    let passes = Program::from_json(EXAMPLE).unwrap().expand().unwrap();
+    // The water pass ends with a clipped stroke carrying a colour through both pieces.
+    let stroke = passes[0].strokes.last().unwrap();
+    let mut plain = brushwork::Painting::with_size(144, 96, [0.8; 3]);
+    let mut lit = brushwork::Painting::with_size(144, 96, [0.8; 3]);
+    plain.keep_wet();
+    lit.keep_wet();
+    let count = stroke.lay(&mut plain);
+    assert_eq!(count, 2);
+    assert_eq!(stroke.lay_lit(&mut lit, &|_, c| c), count);
+    assert_eq!(lit.lit(), plain.lit());
+}
+
+#[test]
+fn a_lit_stroke_is_its_lit_colour() {
+    let stroke = strokes(&program(json!([stroke()]))).remove(0);
+    let mut plain = brushwork::Painting::with_size(96, 64, [0.8; 3]);
+    let mut lit = brushwork::Painting::with_size(96, 64, [0.8; 3]);
+    stroke.lay(&mut plain);
+    stroke.lay_lit(&mut lit, &|_, _| [0.0, 0.0, 1.0]);
+    let [x, y] = touch_center(&stroke).map(|v| v as usize);
+    let blue_minus_red = |painting: &brushwork::Painting| {
+        let pixels = painting.lit();
+        let i = (y * 96 + x) * 3;
+        (f32::from(pixels[i + 2]) - f32::from(pixels[i])) / 255.0
+    };
+    let (plain, lit) = (blue_minus_red(&plain), blue_minus_red(&lit));
+    assert!(lit - plain > 0.5, "blue minus red was {plain} without light and {lit} with blue light");
+}
+
+#[test]
 fn a_translucent_fill_has_no_joint() {
     // One horizontal cell, with enough space to sample the same bristles on both sides of its joint.
     let p = read(&program(json!([{"fill":{"seed":5,"region":"area","tool":"flat","color":"#16389b",

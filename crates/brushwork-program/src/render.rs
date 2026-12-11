@@ -42,10 +42,18 @@ impl Brushstroke {
     /// handed over, which this cannot do).
     pub fn lay(&self, painting: &mut Painting) -> usize {
         let mask = self.clip.as_deref().map(|region| Mask::new(region, painting.size()));
-        self.lay_masked(painting, mask.as_ref())
+        self.lay_masked(painting, mask.as_ref(), None)
     }
 
-    fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>) -> usize {
+    /// As [`lay`](Self::lay), with each piece's paint lit by `light`: called with the piece's centre (canvas pixels)
+    /// and a colour of the piece (its colour, its second bristle colour and the colour it carries there), it returns
+    /// that colour as lit. `lay` is this with no light: the same pieces, the same pixels.
+    pub fn lay_lit(&self, painting: &mut Painting, light: &dyn Fn([f32; 2], [f32; 3]) -> [f32; 3]) -> usize {
+        let mask = self.clip.as_deref().map(|region| Mask::new(region, painting.size()));
+        self.lay_masked(painting, mask.as_ref(), Some(light))
+    }
+
+    fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>, light: Option<&dyn Fn([f32; 2], [f32; 3]) -> [f32; 3]>) -> usize {
         let width = match &self.width {
             StrokeWidth::Even(w) => Width::Even(*w),
             StrokeWidth::Points(ws) => Width::Points(ws),
@@ -70,10 +78,16 @@ impl Brushstroke {
         }
         let pieces = sweep_path(&self.path, &sweep);
         let mask = mask.map(|m| (m.data.as_slice(), m.origin, m.size));
-        for piece in &pieces {
-            painting.stroke(piece, mask);
+        let count = pieces.len();
+        for mut piece in pieces {
+            if let Some(l) = light {
+                piece.col = l(piece.c, piece.col);
+                piece.alt = l(piece.c, piece.alt);
+                piece.picked = piece.picked.map(|x| l(piece.c, x));
+            }
+            painting.stroke(&piece, mask);
         }
-        pieces.len()
+        count
     }
 }
 
@@ -125,7 +139,7 @@ pub(crate) fn render_frames(
         }
         for stroke in &pass.strokes {
             let mask = stroke.clip.as_deref().map(|r| &*masks.entry(r).or_insert_with(|| Mask::new(r, size)));
-            pieces += stroke.lay_masked(&mut painting, mask);
+            pieces += stroke.lay_masked(&mut painting, mask, None);
             laid += 1;
             lit = None;
             if at_stroke(laid, total) {
