@@ -46,8 +46,8 @@ let rgb: Vec<u8> = paint_frame(&film, 0.5, 1);         // 1920 x 1080, 8-bit RGB
 
 The whole program is `cargo run --release --example frame -- out.png`. A [`Style`](crates/brushwork/src/lib.rs) says
 what is special about a film: its cast (painted with smaller brushes and thicker paint, modelled in light, and
-throwing shadows), its airy families (watercolour in mixed media), and so on. Everything else is the same for every
-film.
+throwing shadows), its airy families (watercolour in mixed media), and so on. A film may also prime its canvas with
+a `ground` of its own (the canvas page uses its linen). Everything else is the same for every film.
 
 A film's `main` usually hands its command line to `brushwork::run` (one frame: `oil <t> <out.png>`) and
 `brushwork::run_clip` (a stretch: `oilclip <t0> <t1> <dir>`). `brushwork::run_photo_with` paints a photograph.

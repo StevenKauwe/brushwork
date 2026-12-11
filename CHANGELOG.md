@@ -4,6 +4,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
+  ground, so there are **no oil pixel changes** for films that do not set it.
 - `brushwork-kit::marks`: dependency-free, renderer-neutral plans for lightweight bristle strokes, progressive
   dabs, curved dab/flick stamps and rimmed spatter. Callers provide paths, packed RGB colours and light/dark mixing
   targets; no product palettes, events, timing, animation physics or renderer dependencies are included.

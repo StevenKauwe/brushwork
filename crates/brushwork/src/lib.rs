@@ -67,9 +67,13 @@ pub struct Style {
     /// The film's palette (0-255 colours): shadows are mixed from it, so they harmonise with everything else. Empty:
     /// shadows are mixed with the ambient light's colour.
     pub palette: &'static [Col],
+    /// The colour (0-255) the frame's canvas is primed with. None: the warm toned ground. (Watercolour and mixed
+    /// media paint on their paper whatever this says.)
+    pub ground: Option<Col>,
 }
 impl Style {
-    pub const DEFAULT: Style = Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[] };
+    pub const DEFAULT: Style =
+        Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[], ground: None };
 }
 /// Where strokes are laid: on the CPU (the reference) or on the GPU (the `gpu` feature; see gpu.rs).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -3035,6 +3039,13 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
         c
     });
     let mut p = Painting::new();
+    // a film may prime its canvas with a colour of its own (the canvas page: its linen)
+    if let Some(g) = style().ground.filter(|_| !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed)) {
+        let g = rgb01(g);
+        for v in [&mut p.col, &mut p.flat, &mut p.behind] {
+            v.fill(g);
+        }
+    }
     // GPU: everything is planned here as usual, and the strokes are laid on the GPU at the end. (Watercolour,
     // mixed media and bite holes paint the canvas directly here, so those frames stay on the CPU.)
     if record && !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed) && style().leaf_tags.is_empty() {
@@ -5780,6 +5791,20 @@ mod tests {
             fingerprint(paint_frame(&film, 0.0, 1))
         };
         assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0x56A9_D30A_F46D_89CA));
+    }
+
+    #[test]
+    fn a_primed_canvas_shows_its_ground_where_nothing_is_painted() {
+        fn owl(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("owl");
+            r.paint("owl", &ell_pts(960.0, 540.0, 120.0, 90.0, 24, 0.0), wash(rgb(0xB5652F)));
+        }
+        let ground = rgb(0xd8cfc0);
+        let _style = styled(Style { cast: &["owl"], ground: Some(ground), ..Style::DEFAULT });
+        let film = Film::new("owl", 1.0, vec![Shot::new(0.0, "owl", owl)], "/nonexistent/owl/film");
+        let colour = paint_frame_colour(&film, 0.0, 1);
+        assert_eq!(colour[100 * WI + 100], rgb01(ground));
+        assert_ne!(colour[540 * WI + 960], rgb01(ground));
     }
 
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];
