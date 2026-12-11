@@ -1,0 +1,89 @@
+# Quick start: one small study, start to finish
+
+A worked pass through [the method](paintings-as-code.md) on a small canvas: read the reference, plan, write a tiny
+program, render, compare, lint, look, revise once. Every command and number below was run on this repo. The finished
+program is [`quick-start/program.json`](quick-start/program.json) (1,966 strokes, about 0.2 s).
+
+## 0 · Build the tools and pick a profile
+
+```sh
+cargo build --locked --release -p brushwork-program -p impression
+P=target/release/brushwork-program; I=target/release/impression
+REF=docs/paintings/stacks-of-wheat/reference.jpg      # Monet, 1200 x 772
+```
+
+The reference is Monet's *Stacks of Wheat (End of Summer)*, so the profile is
+[`handling/monet.json`](handling/monet.json), period `1880s-1890s`: its `grounds`, `pigments`, `palettes`, `brushes`
+and `passes` are what the program copies from, and its lesson [`handling/monet.md`](handling/monet.md) says why. The
+canvas is 600 x 386, the reference's aspect at half size: `impression` compares at the reference's aspect, so keep
+it (or crop the reference to the canvas's).
+
+## 1 · Read the reference and measure it
+
+Measure the masses before choosing any colour. `sample` takes boxes `x0,y0,x1,y1` in the image's own pixels:
+
+```sh
+$I sample $REF 0,0,1200,220 0,250,700,420 680,300,1080,600 0,560,1200,772 --clusters 3
+```
+
+Sky L* 75, chroma 11; hills L* 48, chroma 2; big stack L* 51, chroma 19; field L* 55, chroma 8. Every mass is greyer
+than it looks. The plan, written into the program's `notes`:
+- **First read**: two warm stacks against a cool band of hills at sunset; the eye goes to the big stack.
+- **Values**: light sky, middle field, darker hills and stacks.
+- **Colour families**: green-pink sky, violet-blue hills, rose-orange stacks, pink-grey field with green.
+- **Handling**: a thin lay-in, then touches close in value; the stacks thick, the sky and field thin.
+
+## 2 · Write the program
+
+Copy the profile's ground and pigments into `palette`, name each mixture for what it paints, take brushes from the
+profile, and trace the masses as `regions` (half the reference's coordinates, since the canvas is half size). Two
+passes, as the profile orders them:
+- **lay-in**: one `fill` per mass with the `lay-in flat` brush;
+- **touches** (`"dry": true`, a second session): a clipped `scatter` of `tache` touches on the field, and of
+  `crust touch` (load 2.5) on each stack along a `radial` field from its apex.
+
+The [program-format reference](program-format.md) has every field. The first draft (r01) mixed each colour as one
+or two pigments and white, as the profile's mixing note starts: `"stack light"` was
+`[["lead white", 4], ["vermilion", 1], ["cadmium yellow", 0.6]]`. The checked-in program is the revision below (r02).
+
+## 3 · Render, compare, lint
+
+```sh
+$P render docs/quick-start/program.json r02.png
+$I compare $REF r02.png --profile docs/handling/monet.json --json r02-report.json --diag r02-diag.png
+$I sample r02.png 0,0,600,110 340,190,540,300 0,300,600,386 --against $REF --clusters 3
+$P lint docs/quick-start/program.json --focus "big stack"
+```
+
+`--profile` sets the viewing angle (15 degrees for Monet). `sample --against` scales each box to the other image, so
+the boxes are in the painting's pixels. Open the `--diag` image every time: reference, painting and heat map side by
+side.
+
+## 4 · One revision
+
+The draft scored colour .16, value .33, handling .70. Its `sample --against` lines said why: the sky's chroma was 28
+against his 11 (ΔE 10), the stack's 36 against 22 (ΔE 7.6). The diagnostics image agreed: mint and orange where he
+has pearl greys. Colour and value were both weakest, and both from one cause: the mixtures were full-strength tints.
+
+The revision greyed every mixture with a touch of its complement (viridian in the reds, madder in the greens and
+blues) and more white, aiming at the measured clusters; `"stack light"` became
+`[["lead white", 5], ["vermilion", 1], ["deep madder", 0.3], ["viridian", 0.2]]`. To check a mixture before
+rendering the painting, `expand` prints every resolved colour as hex; a scratch program with one stroke per mixture,
+one pass each named after it, puts each name beside its hex.
+
+Result: colour .30, value .48, handling .65; sky ΔE 5.8, stack 4.9. Handling fell .05, so the record leads with that
+drop. At 1:1 the touches were as legible as before and the field no longer read as candy, so the revision was kept.
+
+## 5 · Judge the lint
+
+`lint --focus "big stack"` warns that the stack's lights are only 1.09x as thick as its darks. That is worth acting
+on next: one `scatter` lays the lights and the shadows with the same brush, so split it in two and raise the
+lights' load. Without `--focus`, lint warns that the whole picture's lights are thinner than its darks (0.81). Here
+the lightest quarter is the sky, which the plan keeps thin, so that warning is declined. Lint's fixes are advice:
+judge each against the plan and at 1:1.
+
+## Next
+
+Loop as in [paintings-as-code § 2](paintings-as-code.md#2--the-loop): the stack's thickness; the lay-in's gaps,
+where the ground shows (a covering fill wants `spacing` about 0.45 x `width`); then the field's marks. Copy the
+program before each revision (`program.r02.json`) so you can go back.

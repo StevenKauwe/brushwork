@@ -14,8 +14,11 @@ The two tools:
 cargo build --locked --release -p brushwork-program -p impression
 P=target/release/brushwork-program; I=target/release/impression
 $P render docs/paintings/<slug>/program.json r01.png      # prints strokes, render_ms, size, sha256
-$I compare docs/paintings/<slug>/reference.jpg r01.png --view-deg <profile view_deg> --json r01.json --diag r01-diag.png
+$I compare docs/paintings/<slug>/reference.jpg r01.png --profile docs/handling/<painter>.json --json r01.json --diag r01-diag.png
+$P lint docs/paintings/<slug>/program.json --focus <region>   # advice: where the program breaks a principle
 ```
+
+A first study, step by step: [quick-start.md](quick-start.md). What the engine can't do yet: [limits.md](limits.md).
 
 `render` also takes `--passes <dir>` (the canvas after each pass) and `--reveal <dir> --frames N` (the painting being
 painted). `impression` compares at a viewing distance: colour as the eye mixes it from there, the value pattern, and
@@ -213,18 +216,29 @@ scattered ones cannot.
 ## 2 · The loop
 
 ```
-plan → write the program → render → impression → look → one revision → repeat
+plan → write the program → render → impression → lint → look → one revision → repeat
 ```
+
+New here? [quick-start.md](quick-start.md) walks once through this loop on a small study.
 
 - **One aim per revision** (it may take several edits), aimed at the weakest component or the worst cells in the
   report, in this order of priority: value structure, then colour, then handling. A painting whose values are wrong is not rescued by
   brushwork. Never trade handling away for colour: fix colour with the colour of strokes, not by making them
   smaller, softer or more numerous.
+- **Lint is advice.** `brushwork-program lint` (with `--focus` on the centre of interest) warns where the program
+  breaks a rule in [principles.md](principles.md). Its suggested fixes are not a recipe: judge each against your plan
+  and at 1:1, and decline the ones that don't fit (a light sky the plan keeps thin is not an inverted thickness).
 - **Look as well as measure.** Open the diagnostics image (reference | painting | heat map) every revision and the full
   painting every few. The metric points at where; you decide what. Look at 1:1 and at the score's working size
   (768 px wide, 0.64× for a 1200 px canvas), his beside yours: spots, rows and greyed hues that 1:1 hides show there.
+- **Better is judged by eye.** Look at 1:1 before calling a revision better. Record it with any component that
+  fell first, before the ones that rose.
 - **Keep the better version.** Copy the program before a risky change (`program.r07.json`); if the change made the
   thing it was aimed at worse, go back.
+- **Split a disappointing combination.** When a revision that changed several things together disappoints, try each
+  change alone on the same crops before keeping or dropping any of them: one part may be good and another bad.
+- **Check the engine's limits first.** If a look will not come, see [limits.md](limits.md) before spending revisions
+  on it.
 - **Record each revision** in the decision record: intent, evidence (component scores and the cells), keep or revert.
 - **Stop** at the stroke and time budget the profile or the brief gives, or when three revisions in a row move no
   component by more than 0.005 and the look agrees.
