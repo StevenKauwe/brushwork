@@ -12,6 +12,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   `Painting::body` sets how far paint stands up and how strongly its relief is lit, with the same default of 0.4.
   A wet sweep mixes every piece with the paint that was there before it began, so its overlapping pieces lay the
   same mixture and its joints do not show.
+- `wet`: a touch laid into open paint melts at its sides (they feather outward, up to 0.35 brush widths at wet 1), instead of keeping a crisp edge (pixel changes only for wet strokes on canvases that keep wet paint).
 - `tooth`: a dry brush meets an irregular canvas grain (fine tooth, coarser slubs, rougher and smoother patches)
   instead of the lit weave's regular grid, so it breaks into ragged flecks rather than a dotted halftone (pixel changes
   only for strokes with tooth).
