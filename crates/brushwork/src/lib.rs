@@ -70,10 +70,23 @@ pub struct Style {
     /// The colour (0-255) the frame's canvas is primed with. None: the warm toned ground. (Watercolour and mixed
     /// media paint on their paper whatever this says.)
     pub ground: Option<Col>,
+    /// Scales the brushes a frame's forms are painted with ([`Dynamics::stroke_scale`]). The default, 1, keeps the
+    /// painter's own size. Below 1 the strokes are finer. Above 1 they are broader and looser. The engine clamps
+    /// the scale to 0.25–3. The canvas page's range is 0.7–1.4.
+    pub stroke_scale: f32,
 }
 impl Style {
-    pub const DEFAULT: Style =
-        Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[], ground: None };
+    pub const DEFAULT: Style = Style {
+        cast: &[],
+        airy: &["sky", "sun", "far"],
+        leaf_tags: &[],
+        hole_tags: &[],
+        bands: None,
+        lighting: None,
+        palette: &[],
+        ground: None,
+        stroke_scale: 1.0,
+    };
 }
 /// Where strokes are laid: on the CPU (the reference) or on the GPU (the `gpu` feature; see gpu.rs).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -3639,6 +3652,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
     } else {
         Painting::new()
     };
+    p.dynamics.stroke_scale = style().stroke_scale;
     // GPU: everything is planned here as usual, and the strokes are laid on the GPU at the end. (Watercolour,
     // mixed media and bite holes paint the canvas directly here, so those frames stay on the CPU.)
     if record && !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed) && style().leaf_tags.is_empty() {
@@ -6774,6 +6788,24 @@ mod tests {
         assert!(primed.thick == painted.thick);
         assert!(primed.wet == painted.wet);
         assert_eq!((primed.canvas, primed.view, primed.varnish, primed.weave), (painted.canvas, painted.view, painted.varnish, painted.weave));
+    }
+
+    #[test]
+    fn a_frame_is_painted_with_the_style_stroke_scale() {
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let form_strokes = |style| {
+            let _style = styled(style);
+            let rec = plan_frame(&film, 0.0, 1, true).rec.unwrap();
+            // In dusk, the form strokes carry a shape mask. The owl's outline is unmasked and the moon's glow has its own commands.
+            let widths = rec.cmds.iter().filter(|cmd| cmd.kind == 0 && cmd.mask_w > 0).map(|cmd| cmd.width);
+            let count = widths.clone().count();
+            (count, widths.sum::<f32>() / count as f32)
+        };
+        let (default_count, default_mean) = form_strokes(Style::DEFAULT);
+        let (broad_count, broad_mean) = form_strokes(Style { stroke_scale: 1.4, ..Style::DEFAULT });
+        let ratio = broad_mean / default_mean;
+        assert!(ratio > 1.3 && ratio < 1.5, "mean form stroke width ratio {ratio:.3} at scale 1.4 (expected between 1.3 and 1.5)");
+        assert!(broad_count < default_count, "expected fewer form strokes at scale 1.4, got {broad_count} against {default_count} at 1.0");
     }
 
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];
