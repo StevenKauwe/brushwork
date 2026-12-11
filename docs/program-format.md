@@ -104,12 +104,29 @@ Each sweep has width `width × (1 + signed(30) × width_jitter)`, subject to the
 | `aspect` | Two length/width ratios `[min,max]` | `[1,2]`, positive and ordered |
 | `bend` | Two bend settings `[min,max]` | Named brush bend at both ends, otherwise `[0,0]`. Ordered within −2 to 2 |
 | `density` | Base probability of keeping a touch at full coverage | 1, from 0 to 1 |
-| `clump` | Object with a feature `size` in pixels and an `amount` controlling how strongly touches gather | Optional. Both numbers are required, with `size > 0` and `amount` from 0 to 1 |
+| `clump` | Object with a feature `size` in pixels, an `amount` controlling how strongly touches gather, and optional `coverage`, the share of the canvas inside clumps | Optional. Requires `size > 0` and `amount` from 0 to 1. `coverage` ranges from 0.05 to 0.95 and defaults to about half the canvas |
 | `clip` | Boolean applying the generating region to each touch | False |
 
-Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre) × m`, where `m` is 1 without clumping. For the uniform sample `u` from channel 4, the width is `min + (max − min) × u^size_bias`. At bias 1, use `u` directly. Aspect and bend are uniform in their ranges. Length equals width times aspect. With `follow` false, two endpoints sit half a length from the centre along the sampled direction. With `follow` true, trace using that width and length.
+Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre) × m`, where `coverage(centre)` is the region's feather coverage and `m` is 1 without clumping. For the uniform sample `u` from channel 4, the width is `min + (max − min) × u^size_bias`. At bias 1, use `u` directly. Aspect and bend are uniform in their ranges. Length equals width times aspect. With `follow` false, two endpoints sit half a length from the centre along the sampled direction. With `follow` true, trace using that width and length.
 
-For clumping, evaluate two octaves at the jittered canvas centre `[x,y]` in double precision. In an octave with scale `s` and channel `k`, set `gx = x / s`, `gy = y / s`, `X = floor(gx)` and `Y = floor(gy)`. Each integer lattice corner `(i,j)` has value `(h(seed XOR 0x6C756D70,i,j,k) >> 8) / 16777216`. Bilinearly interpolate the four corners from `(X,Y)` to `(X+1,Y+1)`, first across x and then along y, with weights `smooth(gx − X)` and `smooth(gy − Y)`, where `smooth(t) = t × t × (3 − 2 × t)`. Combine the samples as `c = (octave(size,21) + 0.35 × octave(size / 2.1,22)) / 1.35`. Set `t = clamp((c − 0.42) / (0.58 − 0.42), 0, 1)` and `m = 1 − amount + amount × smooth(t)`. The same seed gives the same clumps wherever regions overlap. Average density falls by a fraction of about `amount / 2`, so raise `density` to compensate.
+For clumping, evaluate two octaves at the jittered canvas centre `[x,y]` in double precision. In an octave with scale `s` and channel `k`, set `gx = x / s`, `gy = y / s`, `X = floor(gx)` and `Y = floor(gy)`. Each integer lattice corner `(i,j)` has value `(h(seed XOR 0x6C756D70,i,j,k) >> 8) / 16777216`. Bilinearly interpolate the four corners from `(X,Y)` to `(X+1,Y+1)`, first across x and then along y, with weights `smooth(gx − X)` and `smooth(gy − Y)`, where `smooth(t) = t × t × (3 − 2 × t)`. Combine the samples as `c = (octave(size,21) + 0.35 × octave(size / 2.1,22)) / 1.35`. The same seed and clump settings give the same clumps wherever regions overlap.
+
+`clump.coverage` sets the share of the canvas inside clumps, where `c` exceeds the window centre. It ranges from 0.05 to 0.95 and defaults to about 0.5. With low coverage the clumps are sparse, while touches in their interiors stay as dense as `density` specifies. At the default coverage, average density falls by a fraction of about `amount / 2`.
+
+When `coverage` is absent or exactly 0.5, use the literal window endpoints `lo = 0.42` and `hi = 0.58`. For any other coverage `p`, read `p` as a 32-bit float and use double precision to set `lo = q(1 − p) − 0.08` and `hi = q(1 − p) + 0.08`. In both cases, set `t = clamp((c − lo) / (hi − lo), 0, 1)` and `m = 1 − amount + amount × smooth(t)`. Linearly interpolate between adjacent entries of the measured quantile table for `q`.
+
+| Quantile level | q | Quantile level | q |
+| ---: | ---: | ---: | ---: |
+| 0.05 | 0.224386 | 0.55 | 0.523672 |
+| 0.10 | 0.275352 | 0.60 | 0.547732 |
+| 0.15 | 0.313552 | 0.65 | 0.572324 |
+| 0.20 | 0.345924 | 0.70 | 0.597853 |
+| 0.25 | 0.375055 | 0.75 | 0.624808 |
+| 0.30 | 0.402042 | 0.80 | 0.653873 |
+| 0.35 | 0.427554 | 0.85 | 0.686346 |
+| 0.40 | 0.452097 | 0.90 | 0.724490 |
+| 0.45 | 0.476110 | 0.95 | 0.775477 |
+| 0.50 | 0.500000 | | |
 
 ### Cell identity and order
 

@@ -4,6 +4,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `clump.coverage` sets the share of the canvas inside clumps (0.05-0.95; absent keeps today's half), so a scatter can gather into a few sparse patches.
 - brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
 - brushwork-program: generators take a `field` (around, radial, or along or across the region's outline) and
   `follow` (strokes curve along it); `fill` takes `width_jitter` and `edge: "lost"` (strokes thin out across a

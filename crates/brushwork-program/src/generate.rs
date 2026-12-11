@@ -265,6 +265,25 @@ fn between([low, high]: [f32; 2], fraction: f64) -> f64 {
     f64::from(low) + (f64::from(high) - f64::from(low)) * fraction
 }
 
+// Quantiles of c at 0.05, 0.10, ..., 0.95 from 12,582,912 offline samples.
+// For each seed (1, 37, 2026, 0x12345678) and size (17.5, 60, 128 px), sample
+// [128*(i+unit(1)), 128*(j+unit(2))] for -512 <= i,j < 512, with unit(k) = (h(0,i,j,k) >> 8) / 16777216.
+// Sort the pooled samples, interpolate at rank p*(N-1), and round to six decimals.
+// The measured median was 0.499908273774. Use 0.5 by symmetry.
+const CLUMP_QUANTILES: [f64; 19] = [
+    0.224386, 0.275352, 0.313552, 0.345924, 0.375055, // 0.05 to 0.25
+    0.402042, 0.427554, 0.452097, 0.476110, 0.500000, // 0.30 to 0.50
+    0.523672, 0.547732, 0.572324, 0.597853, 0.624808, // 0.55 to 0.75
+    0.653873, 0.686346, 0.724490, 0.775477, // 0.80 to 0.95
+];
+
+fn clump_quantile(p: f64) -> f64 {
+    let index = (20. * p - 1.).clamp(0., (CLUMP_QUANTILES.len() - 1) as f64);
+    let low = CLUMP_QUANTILES[index.floor() as usize];
+    let high = CLUMP_QUANTILES[index.ceil() as usize];
+    low + (high - low) * index.fract()
+}
+
 impl Clump {
     fn multiplier(&self, seed: u32, center: [f64; 2]) -> f64 {
         fn smooth(t: f64) -> f64 {
@@ -285,8 +304,16 @@ impl Clump {
         };
         let size = f64::from(self.size);
         let c = (octave(size, 21) + 0.35 * octave(size / 2.1, 22)) / 1.35;
+        let t = match self.coverage {
+            None | Some(0.5) => (c - 0.42) / (0.58 - 0.42),
+            Some(p) => {
+                let q = clump_quantile(1. - f64::from(p));
+                let (lo, hi) = (q - 0.08, q + 0.08);
+                (c - lo) / (hi - lo)
+            }
+        };
         let amount = f64::from(self.amount);
-        1. - amount + amount * smooth(((c - 0.42) / (0.58 - 0.42)).clamp(0., 1.))
+        1. - amount + amount * smooth(t.clamp(0., 1.))
     }
 }
 
@@ -332,6 +359,9 @@ impl Layout<'_> {
                 if let Some(clump) = &s.clump {
                     check_number(clump.size, clump.size > 0., &format!("{path}.clump.size"), "clump size must be positive")?;
                     check_number(clump.amount, (0.0..=1.0).contains(&clump.amount), &format!("{path}.clump.amount"), "clump amount must be 0 to 1")?;
+                    if let Some(p) = clump.coverage {
+                        check_number(p, (0.05..=0.95).contains(&p), &format!("{path}.clump.coverage"), "clump coverage must be 0.05 to 0.95")?;
+                    }
                 }
                 check_number(s.size_bias, s.size_bias > 0. && s.size_bias <= 10., &format!("{path}.size_bias"), "size_bias must be positive and at most 10")?;
                 let brush = names.brush(s.generator.brush.as_deref(), &s.fields, None, path)?;
