@@ -1,0 +1,180 @@
+# Brushwork program format
+
+A program describes a canvas and an ordered series of passes. The CPU renderer expands each pass into whole brushstrokes, lays their pieces in order and lights the paint. Coordinates and lengths are in canvas pixels. The origin is the top left, x increases to the right and y increases down. Angles are in degrees, measured from positive x.
+
+## Document and canvas
+
+| Field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `format` | String identifying the format | Required, exactly `brushwork-program/1` |
+| `title` | String | Optional |
+| `notes` | Array of free-text strings retained with the document | Empty. Rendering never reads the notes |
+| `canvas` | Object described below | Required |
+| `palette` | Object mapping names to colours | Empty |
+| `brushes` | Object mapping names to brush settings | Empty |
+| `regions` | Object mapping names to polygons | Empty |
+| `passes` | Array of passes in drawing order | Required. An empty array produces the lit ground |
+
+| Canvas field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `width`, `height` | Integer side lengths in pixels | Required, each 16 through 2048 |
+| `ground` | Colour covering the bare canvas | Required |
+| `weave` | Number controlling the height of the canvas threads in the light | 0.02 |
+| `varnish` | Number multiplying the lit paint's chroma | 1.2 |
+| `body` | Number controlling paint thickness and relief lighting | 0.4 |
+
+Numbers must be finite. The reader rejects unknown fields. A pass has a required string `name`, an optional boolean `dry` (default false) and a required array `items`. Each item is an object with one key, `stroke`, `fill` or `scatter`. A program may expand to at most 200,000 brushstrokes across all passes.
+
+## Colours
+
+A colour is a six-digit sRGB hex string such as `"#2d5fa8"`, a palette name such as `"blue"`, or an object such as `{"mix":[["blue",1],["#edd275",2]]}`. A mix contains at least one `[colour, parts]` pair. Each part count is a positive number. Components may themselves be mixtures or names. Names may refer forward. A branch may contain up to eight colour definitions. Each palette entry or inline mixture counts as one level, including a named mixture as one level. An unresolved name, cycle or excessive depth reports the offending entry.
+
+Mixing uses Kubelka–Munk absorption over scattering. Each component contributes its K/S spectrum in proportion to its parts. The summed spectrum is converted to sRGB. A one-component mixture keeps that component's colour. Every resolved colour, including intermediate mixtures and the ground, is rounded to the nearest 8-bit sRGB value before use.
+
+## Brushes and regions
+
+All fields in a named brush are optional. A stroke or generator may name one with the string `brush`. An inline setting overrides the named setting, and the resulting brush must specify a tool. An item can also give the tool directly.
+
+| Brush field | Type and meaning | Default and range |
+| --- | --- | --- |
+| `tool` | One of `flat`, `filbert`, `round`, `knife` | Required on the resolved brush |
+| `load` | Amount of paint carried | 1, from 0 to 4 |
+| `opacity` | Opacity of the deposited paint | 1, from 0 to 1 |
+| `pickup` | Strength of the carried pigment in the stroke | 0, from 0 to 2 |
+| `wet` | Fraction of open paint worked into the brush's paint | 0, from 0 to 1 |
+| `tooth` | Height at which a dry brush skims the relief | 0, from 0 to 2 |
+| `alt_share` | Fraction of bristles carrying the alternate colour | 0.22 (`ALT_SHARE`), from 0 to 1 |
+| `bend` | Curvature within each piece | 0, from −2 to 2. Scatter can sample a range |
+
+A region has required `points`, an array of 3 through 4096 `[x,y]` number pairs, and optional `feather`, a nonnegative distance in pixels (default 0). The last vertex connects to the first. A region reference accepts its name or the inline object.
+
+Coverage uses the even–odd crossing rule. With zero feather it is 1 inside and 0 outside. With positive feather, let `d` be the distance to the nearest polygon segment, positive inside and negative outside. Set `t = clamp(0.5 + d / (2 × feather), 0, 1)`. Coverage is `t × t × (3 − 2 × t)`, reaching 0 and 1 one feather distance from the edge. Clip masks sample this at pixel centres in the feathered bounds intersected with the canvas. Pieces using the same region share its mask.
+
+## Explicit stroke
+
+| Field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `seed` | Unsigned 32-bit integer identifying the sweep's bristles | Required, 0 through 4294967295 |
+| `path` | Array of `[x,y]` number pairs in drawing order | Required, 2 through 4096 points |
+| `width` | Even width in pixels | Supply exactly one of `width`, `widths`, `nib` |
+| `widths` | Array with one width per path point | Each piece uses the mean of its endpoint widths |
+| `nib` | Object with required numeric `width`, `angle` and `edge` | Angle in degrees. Edge is the minimum fraction of the width, from 0 to 1 |
+| `color` | Main colour | Required |
+| `alt` | Colour on the alternate bristles | Main colour |
+| `carry` | Pigment carried at the end of the sweep | Optional. The picked pigment starts at `color` and interpolates linearly to `carry` along the path. Without `carry`, it stays at `color` |
+| `clip` | Region name or inline polygon | Optional |
+| `brush`, brush settings | Named brush and inline overrides | As above |
+
+Every supplied width must be greater than 0 and at most 1200 px, including point widths, nib widths and generated widths. A nib makes a mark of `width × max(edge, |sin(direction − angle)|)`. Each whole stroke becomes one sweep with its seed as the engine identity. The engine emits a piece for each segment at least 0.05 px long. Stroke counts include the whole sweep even if it produces zero pieces.
+
+## Generators
+
+Both generators require an unsigned 32-bit `seed` and a named or inline `region` and take the same brush settings as a stroke. Supply exactly one of `color` or `colors`. The latter is a nonempty array of `[colour, weight]` pairs with positive numeric weights. Each kept cell picks one colour in proportion to those weights. The optional `alt` colour applies to the `alt_share` fraction of each stroke's bristles and defaults to that stroke's main colour.
+
+Supply a numeric `angle` or a nonempty `flow` array of `[x,y,angle]` anchors. Omitting both gives an angle of 0. For flow, double the anchor angles, average their unit vectors with weights equal to inverse squared distance, then halve the angle of the sum. At an anchor position only the coincident anchors contribute. Doubling makes a stroke axis at 179 degrees close to one at 1 degree. Both generators take a nonnegative numeric `angle_jitter` in degrees (default 0), sampled symmetrically about the direction at the centre.
+
+### Fill
+
+| Field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `width` | Even sweep width in pixels | Required, greater than 0 through 1200 |
+| `spacing` | Row pitch in pixels | 0.75 × width, positive |
+| `length` | Cell length and nominal sweep length in pixels | 4 × width, positive |
+| `length_jitter` | Maximum fractional length variation | 0.25, from 0 to 1 |
+| `wobble` | Maximum perpendicular displacement of the middle point in pixels | 0, nonnegative |
+| `clip` | Boolean applying the generating region to the whole sweep | True |
+
+Rotate canvas coordinates by the negative base angle. For flow, the base angle is half the angle of the unweighted sum of the doubled-angle anchor vectors. Cover the projected region bounds with cells `length` wide and `spacing` high. Odd rows shift half a cell in the positive along direction. Jitter each cell centre by up to 0.25 cell along and 0.15 cell across. Keep centres with coverage at least 0.5. The endpoints are half a sampled length either side of the centre along the direction with angle jitter. The third point, between those endpoints, is the centre displaced by up to `wobble` perpendicular to the sweep.
+
+### Scatter
+
+| Field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `spacing` | Side length of an axis-aligned square cell in pixels | Required, positive |
+| `size` | Two widths `[min,max]` in pixels | Required, ordered, both greater than 0 through 1200 |
+| `aspect` | Two length/width ratios `[min,max]` | `[1,2]`, positive and ordered |
+| `bend` | Two bend settings `[min,max]` | Named brush bend at both ends, otherwise `[0,0]`. Ordered within −2 to 2 |
+| `density` | Fraction of touches to keep at full coverage | 1, from 0 to 1 |
+| `clip` | Boolean applying the generating region to each touch | False |
+
+Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre)`. Width, aspect and bend are sampled uniformly in their ranges. Two endpoints sit half a length from the centre along the sampled direction, with length equal to width times aspect.
+
+### Cell identity and order
+
+Integer cell indices `i` (along) and `j` (across) are relative to the canvas origin, including for polygons extending above or left of it. A generator may examine up to 4,000,000 cells. The same seed and indices reproduce every choice in a cell that survives a region edit. When clipping is enabled its mask follows the edited polygon.
+
+The hash `h(seed,i,j,k)` uses the engine's 32-bit mixing steps. All arithmetic wraps modulo 2³². The indices contribute their low 32 bits.
+
+```text
+mix(x):
+    x = (x XOR (x >> 16)) × 0x7FEB352D
+    x = (x XOR (x >> 15)) × 0x846CA68B
+    return x XOR (x >> 16)
+
+a = mix(seed XOR (i × 0x9E3779B1))
+b = mix(a XOR (j × 0x85EBCA6B))
+h = mix(b XOR (k × 0xC2B2AE35))
+```
+
+Channel 0 gives the stroke seed. For a random sample use `(h >> 8) / 16777216`, in [0,1). Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length and 5 for wobble. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Channel 7 picks a colour. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
+
+## Rendering and commands
+
+A pass with `dry` set dries all open paint before its first stroke. The renderer opens a wet session once, before laying paint, exactly when an expanded stroke has positive `wet`. A frame shows the lit canvas at a whole-stroke boundary.
+
+In Rust, `Program::from_json` validates the document. `Program::expand` returns named passes of resolved brushstrokes, and `Program::expanded_program` gives their serializable program. `render` returns the final RGB buffer and counts. `render_with` also sends a frame after every pass, with `after_pass` set to its name. An optional positive interval requests another frame after each multiple of that many strokes, with `after_pass` set to `None`. If both coincide, the interval frame comes first. Each frame carries the cumulative `strokes_laid` and its own lit `rgb` bytes.
+
+```sh
+brushwork-program expand program.json
+brushwork-program render program.json out.png
+brushwork-program render program.json out.png --passes passes --reveal reveal --frames 12
+brushwork-program sheet program.json sheet.png --height 240
+```
+
+`expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The three name maps are empty. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
+
+`render` writes an 8-bit RGB PNG. Its one line of JSON reports `brushstrokes`, engine `pieces`, `passes`, `width`, `height`, `render_ms` (elapsed milliseconds for expansion, laying and lighting), `rgb_sha256` (SHA-256 of the raw row-major RGB bytes) and the compile-time `target` triple. The optional pass directory receives `01-<name>.png`, `02-<name>.png` and so on. Slashes, backslashes and control characters in names become underscores.
+
+`--reveal` takes a directory and requires `--frames N` with positive N. Frame k shows the canvas after `ceil(k × brushstrokes / N)` strokes. Files start at `frame-001.png` and the last equals the final canvas. Counts may repeat when N exceeds the stroke count. An empty painting shows its ground in every frame.
+
+`sheet` places one scaled image per pass from left to right, preserving aspect ratio and separating panels with 8 px of the resolved ground colour. Height defaults to 240 px and must be a positive integer. A sheet needs at least one pass.
+
+Checked-in paintings live in `docs/paintings/<name>/program.json`. Their sibling `replay.json` records `target`, `rgb_sha256`, `brushstrokes`, `width` and `height` from a render. Replay always verifies counts and dimensions. A matching build target also verifies the stored hash. On another target it compares two local renders byte for byte.
+
+## Example
+
+```json
+{
+  "format": "brushwork-program/1",
+  "title": "Reeds at dusk",
+  "notes": ["Two layers share the same shoreline."],
+  "canvas": {"width": 144, "height": 96, "ground": "linen"},
+  "palette": {
+    "linen": "#d9d2c0",
+    "blue": "#2d5fa8",
+    "ochre": "#e3b54b",
+    "shallows": {"mix": [["blue", 2], ["ochre", 1]]}
+  },
+  "brushes": {
+    "broad": {"tool": "filbert", "load": 1.2},
+    "tip": {"tool": "round", "pickup": 0.8}
+  },
+  "regions": {
+    "water": {"points": [[0, 42], [144, 35], [144, 96], [0, 96]], "feather": 2}
+  },
+  "passes": [
+    {"name": "water", "items": [
+      {"fill": {"seed": 3, "region": "water", "brush": "broad", "width": 14, "spacing": 10,
+                "length": 36, "colors": [["blue", 1], ["shallows", 3]], "angle": 2, "angle_jitter": 4, "wobble": 2}},
+      {"stroke": {"seed": 17, "brush": "broad", "load": 1.6, "wet": 0.3, "pickup": 0.8,
+                  "path": [[12, 52], [67, 41], [126, 43]], "widths": [4, 8, 3],
+                  "color": "blue", "alt": "linen", "carry": "shallows", "clip": "water"}}
+    ]},
+    {"name": "reeds", "dry": true, "items": [
+      {"scatter": {"seed": 4, "region": "water", "brush": "tip", "spacing": 16, "size": [3, 6],
+                   "aspect": [1.5, 2.7], "flow": [[18, 64, 65], [130, 50, 95]], "angle_jitter": 8,
+                   "bend": [-0.2, 0.2], "density": 0.6, "color": "ochre"}}
+    ]}
+  ]
+}
+```

@@ -1,0 +1,14 @@
+[package]
+name = "impression"
+description = "Compare a painting with its reference by viewed colour, value structure and marks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true

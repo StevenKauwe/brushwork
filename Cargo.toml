@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/brushwork", "crates/brushwork-kit", "crates/brushwork-paint", "crates/brushwork-web", "tools/flickscan", "tools/webcheck"]
+members = ["crates/brushwork", "crates/brushwork-kit", "crates/brushwork-paint", "crates/brushwork-program", "crates/brushwork-web", "tools/flickscan", "tools/impression", "tools/webcheck"]
 
 [workspace.package]
 version = "0.6.2"
@@ -15,6 +15,9 @@ brushwork-kit = { path = "crates/brushwork-kit" }
 brushwork-paint = { path = "crates/brushwork-paint" }
 rayon = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 bytemuck = "1"
 wgpu = "30.0.1"
 pollster = "0.4"

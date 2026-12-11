@@ -1,0 +1,158 @@
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
+
+use crate::{Brushstroke, Error, ExpandedPass, Program, Region, StrokeWidth, region::Mask};
+use brushwork::{Painting, Picked, Sweep, Width, sweep_path};
+
+#[derive(Debug)]
+pub struct Rendered {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+    pub brushstrokes: usize,
+    pub pieces: usize,
+    pub passes: usize,
+    pub ms: f64,
+}
+
+#[derive(Debug)]
+pub struct Frame {
+    pub after_pass: Option<String>,
+    pub strokes_laid: usize,
+    pub rgb: Vec<u8>,
+}
+
+pub(crate) fn needs_wet(passes: &[ExpandedPass]) -> bool {
+    passes.iter().flat_map(|p| &p.strokes).any(|s| s.brush.wet > 0.)
+}
+
+fn canvas(program: &Program, ground: [f32; 3], passes: &[ExpandedPass]) -> Painting {
+    let c = &program.canvas;
+    let mut painting = Painting::with_size(c.width, c.height, ground);
+    painting.weave = c.weave;
+    painting.varnish = c.varnish;
+    painting.body = c.body;
+    if needs_wet(passes) {
+        painting.keep_wet();
+    }
+    painting
+}
+
+impl Brushstroke {
+    fn lay(&self, painting: &mut Painting, mask: Option<&Mask>) -> usize {
+        let width = match &self.width {
+            StrokeWidth::Even(w) => Width::Even(*w),
+            StrokeWidth::Points(ws) => Width::Points(ws),
+            StrokeWidth::Nib(n) => Width::Nib(brushwork::Nib { width: n.width, angle: n.angle.to_radians(), edge: n.edge }),
+        };
+        let b = self.brush;
+        let mut sweep = Sweep {
+            alt: self.alt,
+            load: b.load,
+            opacity: b.opacity,
+            pickup: b.pickup,
+            wet: b.wet,
+            tooth: b.tooth,
+            alt_share: b.alt_share,
+            bend: b.bend,
+            ..Sweep::new(b.tool, width, self.color, self.seed)
+        };
+        let carried;
+        if let Some(end) = self.carry {
+            carried = move |t| std::array::from_fn(|k| self.color[k] + (end[k] - self.color[k]) * t);
+            sweep.picked = Picked::Along(&carried);
+        }
+        let pieces = sweep_path(&self.path, &sweep);
+        let mask = mask.map(|m| (m.data.as_slice(), m.origin, m.size));
+        for piece in &pieces {
+            painting.stroke(piece, mask);
+        }
+        pieces.len()
+    }
+}
+
+pub fn render(program: &Program) -> Result<Rendered, Error> {
+    render_frames(program, false, |_, _| false, |_, _| Ok(()))
+}
+
+pub fn render_with(program: &Program, every: Option<usize>, on_frame: &mut dyn FnMut(Frame)) -> Result<Rendered, Error> {
+    if every == Some(0) {
+        return Err(Error::at("every", "frame interval must be positive"));
+    }
+    render_frames(
+        program,
+        true,
+        |n, _| every.is_some_and(|step| n.is_multiple_of(step)),
+        |frame, _| {
+            on_frame(frame);
+            Ok(())
+        },
+    )
+}
+
+pub(crate) fn render_frames(
+    program: &Program,
+    pass_frames: bool,
+    at_stroke: impl Fn(usize, usize) -> bool,
+    mut on_frame: impl FnMut(Frame, usize) -> Result<(), Error>,
+) -> Result<Rendered, Error> {
+    let start = Instant::now();
+    let (ground, passes) = program.resolve()?;
+    let mut painting = canvas(program, ground, &passes);
+    let size = painting.size();
+    let total = passes.iter().map(|p| p.strokes.len()).sum();
+    let mut masks = HashMap::<&Region, Mask>::new();
+    let mut pieces = 0;
+    let mut laid = 0;
+    let mut callback_time = Duration::ZERO;
+    let mut lit = None;
+    let mut emit = |painting: &Painting, lit: &mut Option<Vec<u8>>, strokes_laid, after_pass| {
+        let rgb = lit.get_or_insert_with(|| painting.lit()).clone();
+        let now = Instant::now();
+        let result = on_frame(Frame { after_pass, strokes_laid, rgb }, total);
+        callback_time += now.elapsed();
+        result
+    };
+    for pass in &passes {
+        if pass.dry {
+            painting.dry();
+        }
+        for stroke in &pass.strokes {
+            let mask = stroke.clip.as_deref().map(|r| &*masks.entry(r).or_insert_with(|| Mask::new(r, size)));
+            pieces += stroke.lay(&mut painting, mask);
+            laid += 1;
+            lit = None;
+            if at_stroke(laid, total) {
+                emit(&painting, &mut lit, laid, None)?;
+            }
+        }
+        if pass_frames {
+            emit(&painting, &mut lit, laid, Some(pass.name.clone()))?;
+        }
+    }
+    let rgb = lit.unwrap_or_else(|| painting.lit());
+    let ms = (start.elapsed() - callback_time).as_secs_f64() * 1000.;
+    Ok(Rendered { width: size[0], height: size[1], rgb, brushstrokes: laid, pieces, passes: passes.len(), ms })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_expanded_wet_strokes_open_the_canvas() {
+        let json = include_str!("../tests/fixtures/example.json");
+        let p = Program::from_json(json).unwrap();
+        let (ground, mut passes) = p.resolve().unwrap();
+        assert!(canvas(&p, ground, &passes).open_paint().is_some());
+        render(&p).unwrap();
+        for pass in &mut passes {
+            for s in &mut pass.strokes {
+                s.brush.wet = 0.;
+            }
+        }
+        assert!(canvas(&p, ground, &passes).open_paint().is_none());
+    }
+}

@@ -1,0 +1,285 @@
+use brushwork_program::Program;
+use serde_json::{Value, json};
+
+fn example() -> Value {
+    serde_json::from_str(include_str!("fixtures/example.json")).unwrap()
+}
+fn invalid(v: &Value, path: &str) {
+    let error = Program::from_json(&v.to_string()).unwrap_err().to_string();
+    assert!(error.starts_with(&format!("{path}:")), "expected {path}, got {error}");
+}
+
+#[test]
+fn unknown_fields_name_their_object_and_key() {
+    for (pointer, path) in [
+        ("", "bogus"),
+        ("/canvas", "canvas.bogus"),
+        ("/brushes/broad", "brushes.broad.bogus"),
+        ("/regions/water", "regions.water.bogus"),
+        ("/palette/shallows", "palette.shallows.bogus"),
+        ("/passes/0", "passes[0].bogus"),
+        ("/passes/0/items/0/fill", "passes[0].items[0].fill.bogus"),
+        ("/passes/1/items/0/scatter", "passes[1].items[0].scatter.bogus"),
+        ("/passes/0/items/1/stroke", "passes[0].items[1].stroke.bogus"),
+    ] {
+        let mut v = example();
+        v.pointer_mut(pointer).unwrap()["bogus"] = json!(1);
+        invalid(&v, path);
+    }
+}
+
+#[test]
+fn unknown_palette_name() {
+    let mut p = example();
+    p["passes"][0]["items"][1]["stroke"]["alt"] = json!("missing");
+    invalid(&p, "passes[0].items[1].stroke.alt");
+}
+
+#[test]
+fn unknown_palette_name_in_scatter_alt() {
+    let mut p = example();
+    p["passes"].as_array_mut().unwrap().remove(0);
+    let scatter = &mut p["passes"][0]["items"][0]["scatter"];
+    scatter["density"] = json!(0);
+    scatter["alt"] = json!("missing");
+    invalid(&p, "passes[0].items[0].scatter.alt");
+}
+
+#[test]
+fn unknown_brush_name() {
+    let mut p = example();
+    p["passes"][0]["items"][0]["fill"]["brush"] = json!("missing");
+    invalid(&p, "passes[0].items[0].fill.brush");
+}
+
+#[test]
+fn unknown_region_name() {
+    let mut p = example();
+    p["passes"][1]["items"][0]["scatter"]["region"] = json!("missing");
+    invalid(&p, "passes[1].items[0].scatter.region");
+}
+
+#[test]
+fn conflicting_width_forms() {
+    let mut p = example();
+    p["passes"][0]["items"][1]["stroke"]["width"] = json!(6);
+    invalid(&p, "passes[0].items[1].stroke.width");
+}
+
+#[test]
+fn widths_must_match_points() {
+    let mut p = example();
+    p["passes"][0]["items"][1]["stroke"]["widths"] = json!([1, 2]);
+    invalid(&p, "passes[0].items[1].stroke.widths");
+}
+
+#[test]
+fn canvas_limits() {
+    for (field, v) in [("width", 2049), ("height", 15)] {
+        let mut p = example();
+        p["canvas"][field] = json!(v);
+        invalid(&p, &format!("canvas.{field}"));
+    }
+}
+
+#[test]
+fn too_many_or_too_few_points() {
+    for n in [1, 4097] {
+        let mut p = example();
+        p["passes"][0]["items"][1]["stroke"]["path"] = json!(vec![[0, 0]; n]);
+        invalid(&p, "passes[0].items[1].stroke.path");
+        p = example();
+        p["regions"]["water"]["points"] = json!(vec![[0, 0]; n]);
+        invalid(&p, "regions.water.points");
+    }
+}
+
+#[test]
+fn cycle_names_the_palette_entry() {
+    let mut p = example();
+    p["palette"]["a"] = json!({"mix":[["b",1]]});
+    p["palette"]["b"] = json!({"mix":[["a",1]]});
+    invalid(&p, "palette.b.mix[0][0]");
+}
+
+#[test]
+fn palette_depth_is_checked_even_after_resolving_an_entry() {
+    let mut p = example();
+    p["palette"]["a0"] = json!("#4d9922");
+    for i in 1..8 {
+        p["palette"][format!("a{i}")] = json!(format!("a{}", i - 1));
+    }
+    assert!(Program::from_json(&p.to_string()).is_ok());
+    p["palette"]["a8"] = json!("a7");
+    invalid(&p, "palette.a1");
+}
+
+#[test]
+fn brush_ranges_and_required_tool() {
+    for (field, value) in [
+        ("load", 4.01),
+        ("load", -0.01),
+        ("opacity", 1.01),
+        ("pickup", 2.01),
+        ("wet", 1.01),
+        ("tooth", 2.01),
+        ("alt_share", 1.01),
+        ("bend", -2.01),
+        ("bend", 2.01),
+    ] {
+        let mut p = example();
+        p["brushes"]["unused"][field] = json!(value);
+        invalid(&p, &format!("brushes.unused.{field}"));
+        let mut p = example();
+        p["passes"][0]["items"][1]["stroke"][field] = json!(value);
+        invalid(&p, &format!("passes[0].items[1].stroke.{field}"));
+    }
+    let mut p = example();
+    p["brushes"]["broad"].as_object_mut().unwrap().remove("tool");
+    invalid(&p, "passes[0].items[0].fill.tool");
+}
+
+#[test]
+fn generation_and_width_limits() {
+    for (field, value) in [
+        ("size", json!([5, 2])),
+        ("size", json!([1, 1201])),
+        ("size", json!([0, 1])),
+        ("spacing", json!(0)),
+        ("aspect", json!([-1, 1])),
+        ("density", json!(1.1)),
+        ("bend", json!([-3, 0])),
+        ("angle_jitter", json!(-1)),
+        ("flow", json!([])),
+    ] {
+        let mut p = example();
+        p["passes"][1]["items"][0]["scatter"][field] = value;
+        invalid(&p, &format!("passes[1].items[0].scatter.{field}"));
+    }
+    let mut malformed = example();
+    malformed["passes"][1]["items"][0]["scatter"]["flow"] = json!([[2, 1]]);
+    invalid(&malformed, "passes[1].items[0].scatter.flow[0]");
+    for (field, value) in [("length", -1.), ("spacing", 0.), ("length_jitter", 1.1), ("width", 1200.1), ("wobble", -1.)] {
+        let mut p = example();
+        p["passes"][0]["items"][0]["fill"][field] = json!(value);
+        invalid(&p, &format!("passes[0].items[0].fill.{field}"));
+    }
+    let mut p = example();
+    p["passes"][0]["items"][0]["fill"]["flow"] = json!([[0, 0, 45]]);
+    invalid(&p, "passes[0].items[0].fill.flow");
+}
+
+#[test]
+fn positive_weights_and_feather() {
+    let mut p = example();
+    p["palette"]["shallows"]["mix"][1][1] = json!(0);
+    invalid(&p, "palette.shallows.mix[1][1]");
+    let mut p = example();
+    p["passes"][0]["items"][0]["fill"]["colors"][0][1] = json!(-1.);
+    invalid(&p, "passes[0].items[0].fill.colors[0][1]");
+    let mut p = example();
+    p["regions"]["water"]["feather"] = json!(-1);
+    invalid(&p, "regions.water.feather");
+}
+
+#[test]
+fn cell_budget_counts_examined_cells_even_at_zero_density() {
+    let mut p = example();
+    p["passes"][1]["items"][0]["scatter"]["density"] = json!(0);
+    p["passes"][1]["items"][0]["scatter"]["spacing"] = json!(0.01);
+    invalid(&p, "passes[1].items[0].scatter");
+}
+
+#[test]
+fn stroke_budget_is_shared_across_passes() {
+    let mut p = example();
+    p["regions"]["water"] = json!({"points":[[0,0],[400,0],[400,250],[0,250]]});
+    let s = json!({"scatter":{"region":"water","spacing":1,"size":[1,1],"seed":0,"tool":"flat","color":"#000000"}});
+    p["passes"] = json!([{"name":"first","items":[s]},{"name":"second","items":[s]},
+        {"name":"last","items":[{"stroke":{"seed":0,"tool":"flat","color":"#000000","width":1,"path":[[0,0],[1,1]]}}]}]);
+    invalid(&p, "passes[2].items[0].stroke");
+}
+
+#[test]
+fn seed_is_an_unsigned_32_bit_integer() {
+    for bad in [json!(-1), json!(4_294_967_296u64)] {
+        let mut p = example();
+        p["passes"][0]["items"][1]["stroke"]["seed"] = bad;
+        invalid(&p, "passes[0].items[1].stroke.seed");
+    }
+}
+
+#[test]
+fn format_required_keys_and_nested_field_types() {
+    let mut p = example();
+    p["format"] = json!("brushwork-program/2");
+    invalid(&p, "format");
+    let mut p = example();
+    p["passes"][0]["items"][1]["stroke"].as_object_mut().unwrap().remove("seed");
+    invalid(&p, "passes[0].items[1].stroke.seed");
+    let mut p = example();
+    p["passes"][0]["items"][0]["fill"]["region"] = json!({"feather":1});
+    invalid(&p, "passes[0].items[0].fill.region.points");
+    let mut p = example();
+    p["passes"][0]["items"][0]["fill"]["colors"][1][0] = json!({"mix":[[{"other":true},1]]});
+    invalid(&p, "passes[0].items[0].fill.colors[1][0].mix[0][0].other");
+}
+
+#[test]
+fn width_nib_and_clip_errors() {
+    let mut p = example();
+    let s = &mut p["passes"][0]["items"][1]["stroke"];
+    s.as_object_mut().unwrap().remove("widths");
+    s["width"] = json!(0);
+    invalid(&p, "passes[0].items[1].stroke.width");
+    let s = &mut p["passes"][0]["items"][1]["stroke"];
+    s.as_object_mut().unwrap().remove("width");
+    s["nib"] = json!({"width":1,"angle":35,"edge":1.1});
+    invalid(&p, "passes[0].items[1].stroke.nib.edge");
+    p["passes"][0]["items"][1]["stroke"]["nib"]["edge"] = json!(0.1);
+    p["passes"][0]["items"][1]["stroke"]["clip"] = json!("missing");
+    invalid(&p, "passes[0].items[1].stroke.clip");
+}
+
+#[test]
+fn named_and_inline_mixtures_share_the_depth_limit() {
+    let mut p = example();
+    let mut component = json!("blue");
+    for _ in 0..7 {
+        component = json!({"mix":[[component,1]]});
+    }
+    p["canvas"]["ground"] = component.clone();
+    assert!(Program::from_json(&p.to_string()).is_ok());
+    p["canvas"]["ground"] = json!({"mix":[[component,1]]});
+    invalid(&p, &format!("canvas.ground{}", ".mix[0][0]".repeat(8)));
+}
+
+#[test]
+fn exactly_four_million_cells_fit() {
+    let mut p = example();
+    let mut item = p["passes"][1]["items"][0].clone();
+    item["scatter"]["region"] = json!({"points":[[0,0],[2000,0],[2000,2000],[0,2000]]});
+    item["scatter"]["spacing"] = json!(1);
+    item["scatter"]["density"] = json!(0);
+    p["passes"] = json!([{"name":"area","items":[item]}]);
+    assert!(Program::from_json(&p.to_string()).is_ok());
+    p["passes"][0]["items"][0]["scatter"]["region"]["points"][1][0] = json!(2001);
+    invalid(&p, "passes[0].items[0].scatter");
+}
+
+#[test]
+fn objects_require_field_names() {
+    for (pointer, replacement, path) in [
+        ("/canvas", json!([16, 16, "#000000"]), "canvas"),
+        ("/passes/0", json!(["name", false, []]), "passes[0]"),
+        ("/brushes/broad", json!(["flat", 1, 1, 0, 0, 0, 0, 0]), "brushes.broad"),
+        ("/regions/water", json!([[[0, 0], [1, 1], [2, 0]], 0]), "regions.water"),
+    ] {
+        let mut p = example();
+        *p.pointer_mut(pointer).unwrap() = replacement;
+        invalid(&p, path);
+    }
+    let mut p = example();
+    p["passes"][0]["items"][1]["stroke"]["nib"] = json!([7, 5, 0.3]);
+    invalid(&p, "passes[0].items[1].stroke.nib");
+}

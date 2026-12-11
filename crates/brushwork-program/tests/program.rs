@@ -1,0 +1,291 @@
+use brushwork_program::{Brushstroke, Program, StrokeWidth, render, render_with};
+use serde_json::{Value, json};
+
+const EXAMPLE: &str = include_str!("fixtures/example.json");
+
+fn program(items: Value) -> Value {
+    json!({"format":"brushwork-program/1","canvas":{"width":96,"height":64,"ground":"#d2b890"},
+        "regions":{"area":{"points":[[0,0],[96,0],[96,64],[0,64]]}},
+        "passes":[{"name":"paint","items":items}]})
+}
+
+fn read(v: &Value) -> Program {
+    Program::from_json(&v.to_string()).unwrap()
+}
+
+fn strokes(v: &Value) -> Vec<Brushstroke> {
+    read(v).expand().unwrap().remove(0).strokes
+}
+
+fn stroke() -> Value {
+    json!({"stroke":{"seed":4294967295u32,"tool":"round","path":[[6,16],[72,22]],"width":6,"color":"#87b64e"}})
+}
+
+fn scatter() -> Value {
+    json!({"scatter":{"seed":37,"region":"area","tool":"filbert","spacing":8,"size":[2,5],"color":"#738ca8"}})
+}
+
+fn fill() -> Value {
+    json!({"fill":{"seed":5,"region":"area","tool":"flat","spacing":7,"width":7,"length":16,"color":"#c9b458"}})
+}
+
+#[test]
+fn documented_program_round_trips_and_replays_its_explicit_strokes() {
+    let doc = include_str!("../../../docs/program-format.md");
+    let (_, example) = doc.split_once("```json\n").unwrap();
+    assert_eq!(example.split_once("```").unwrap().0, EXAMPLE);
+    let original = Program::from_json(EXAMPLE).unwrap();
+    let json = serde_json::to_string_pretty(&original).unwrap();
+    assert_eq!(Program::from_json(&json).unwrap(), original);
+    assert_eq!(serde_json::from_str::<Program>(&json).unwrap(), original);
+    assert_eq!(serde_json::from_value::<Program>(serde_json::to_value(&original).unwrap()).unwrap(), original);
+
+    let expanded = original.expanded_program();
+    let data = serde_json::to_value(&expanded).unwrap();
+    for key in ["palette", "brushes", "regions"] {
+        assert_eq!(data[key], json!({}));
+    }
+    assert_eq!(data["notes"], json!(["Two layers share the same shoreline."]));
+    assert_eq!(data["canvas"]["ground"], "#d9d2c0");
+    assert_eq!(data["passes"][0]["items"].as_array().unwrap().last().unwrap()["stroke"]["load"], json!(1.6f32));
+    for pass in data["passes"].as_array().unwrap() {
+        for item in pass["items"].as_array().unwrap() {
+            let s: Brushstroke = serde_json::from_value(item.clone()).unwrap();
+            assert_eq!(serde_json::to_value(s).unwrap(), *item);
+            assert!(item["stroke"].get("brush").is_none());
+            assert!(item["stroke"]["color"].as_str().unwrap().starts_with('#'));
+            if let Some(clip) = item["stroke"].get("clip") {
+                assert!(clip["points"].is_array());
+            }
+        }
+    }
+    let reread = Program::from_json(&serde_json::to_string_pretty(&expanded).unwrap()).unwrap();
+    assert_eq!(original.expand().unwrap(), reread.expand().unwrap());
+    let a = render(&original).unwrap();
+    let b = render(&reread).unwrap();
+    assert_eq!((a.brushstrokes, a.pieces, a.passes), (b.brushstrokes, b.pieces, 2));
+    assert!(a.pieces > a.brushstrokes);
+    assert_eq!(a.rgb, b.rgb);
+}
+
+#[test]
+fn rendering_twice_is_identical() {
+    let p = Program::from_json(EXAMPLE).unwrap();
+    assert_eq!(render(&p).unwrap().rgb, render(&p).unwrap().rgb);
+}
+
+#[test]
+fn inserting_a_stroke_only_changes_its_footprint() {
+    let mut p = program(json!([fill(), stroke()]));
+    let before = render(&read(&p)).unwrap().rgb;
+    p["passes"][0]["items"].as_array_mut().unwrap().insert(
+        0,
+        json!({"stroke":{
+            "seed":431,"tool":"flat","color":"#de4436","width":6,"path":[[20,41],[50,41]]
+        }}),
+    );
+    let after = render(&read(&p)).unwrap().rgb;
+    assert_ne!(before, after);
+    for (i, (a, b)) in before.as_chunks::<3>().0.iter().zip(after.as_chunks::<3>().0).enumerate() {
+        let (x, y) = (i % 96, i / 96);
+        if !(13..=57).contains(&x) || !(34..=48).contains(&y) {
+            assert_eq!(a, b, "pixel ({x},{y})");
+        }
+    }
+}
+
+#[test]
+fn growing_a_polygon_preserves_cell_strokes_and_their_relative_order() {
+    for (kind, mut item) in [("fill", fill()), ("scatter", scatter())] {
+        // A clip follows the edited polygon. Turn it off to compare the entire strokes.
+        item[kind]["clip"] = json!(false);
+        item[kind]["angle"] = json!(31);
+        item[kind]["angle_jitter"] = json!(8);
+        let mut p = program(json!([item]));
+        p["regions"]["area"] = json!({"points":[[-40,-36],[70,-18],[65,98],[-16,65]],"feather":2.5});
+        let old = strokes(&p);
+        p["regions"]["area"]["points"][1] = json!([152, -46]);
+        let new = strokes(&p);
+        assert!(old.len() > 10 && new.len() > old.len());
+        let mut rest = new.iter();
+        for s in &old {
+            assert!(rest.any(|next| next == s), "lost {} stroke {}", kind, s.seed);
+        }
+    }
+}
+
+#[test]
+fn scatter_weights_and_density_sample_canvas_anchored_cells() {
+    let mut item = scatter();
+    let s = &mut item["scatter"];
+    s.as_object_mut().unwrap().remove("color");
+    s["colors"] = json!([["#ff0000", 3], ["#0000ff", 1]]);
+    s["spacing"] = json!(4);
+    let mut p = program(json!([item]));
+    p["regions"]["area"]["points"] = json!([[0, 0], [256, 0], [256, 256], [0, 256]]);
+    let all = strokes(&p);
+    assert_eq!(all.len(), 4096);
+    let reds = all.iter().filter(|s| s.color == [1., 0., 0.]).count() as f64 / all.len() as f64;
+    for (observed, weight) in [(reds, 0.75), (1. - reds, 0.25)] {
+        assert!((observed - weight).abs() <= 0.1 * weight);
+    }
+    assert!(all.iter().all(|s| s.color == [1., 0., 0.] || s.color == [0., 0., 1.]));
+    p["passes"][0]["items"][0]["scatter"]["density"] = json!(0.5);
+    let half = strokes(&p);
+    assert!((half.len() as f64 / all.len() as f64 - 0.5).abs() < 0.05);
+    let mut rest = all.iter();
+    for s in &half {
+        assert!(rest.any(|next| next == s));
+    }
+}
+
+#[test]
+fn generator_alt_changes_only_the_alternate_bristles() {
+    for (kind, item, white) in [("scatter", scatter(), json!("#ffffff")), ("fill", fill(), json!({"mix": [["white", 1]]}))] {
+        let mut p = program(json!([item]));
+        p["palette"] = json!({"white":"#ffffff"});
+        let generator = &mut p["passes"][0]["items"][0][kind];
+        generator.as_object_mut().unwrap().remove("color");
+        generator["colors"] = json!([["#ff0000", 1], ["#0000ff", 1]]);
+        generator["alt_share"] = json!(0.5);
+        let original = read(&p);
+        p["passes"][0]["items"][0][kind]["alt"] = white;
+        let alternate = read(&p);
+
+        let mut expected = original.expand().unwrap();
+        for stroke in &mut expected[0].strokes {
+            assert_eq!(stroke.alt, stroke.color);
+            stroke.alt = [1.; 3];
+        }
+        assert_eq!(alternate.expand().unwrap(), expected);
+        assert_ne!(render(&alternate).unwrap().rgb, render(&original).unwrap().rgb);
+    }
+}
+
+#[test]
+fn fill_follows_fixed_angles_and_axial_flow() {
+    let mut p = program(json!([fill()]));
+    p["passes"][0]["items"][0]["fill"]["angle_jitter"] = json!(8);
+    let angle = |s: &Brushstroke| {
+        let (a, b) = (s.path[0], s.path[2]);
+        (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees()
+    };
+    for s in strokes(&p) {
+        assert!(angle(&s).abs() < 8.001);
+    }
+
+    p["passes"][0]["items"][0]["fill"]["angle"] = json!(37);
+    for s in strokes(&p) {
+        assert!((angle(&s) - 37.).abs() < 8.001);
+    }
+    p["passes"][0]["items"][0]["fill"].as_object_mut().unwrap().remove("angle");
+    let f = &mut p["passes"][0]["items"][0]["fill"];
+    f["flow"] = json!([[20, 32, 0], [76, 32, 90]]);
+    f["angle_jitter"] = json!(0);
+    let mut near = [0; 2];
+    for s in strokes(&p) {
+        let [x, y] = s.path[1];
+        for (i, ax) in [20., 76.].into_iter().enumerate() {
+            if (x - ax).hypot(y - 32.) < 20. {
+                assert!((angle(&s).abs() - 90. * i as f32).abs() < 0.001);
+                near[i] += 1;
+            }
+        }
+    }
+    assert!(near.iter().all(|&n| n >= 3));
+
+    // The midpoint of +85 and -85 degrees is vertical in doubled-angle space.
+    p["passes"][0]["items"][0]["fill"]["flow"] = json!([[20, 32, 85], [76, 32, -85]]);
+    assert!(strokes(&p).iter().all(|s| angle(s).abs() >= 84.99));
+}
+
+#[test]
+fn mixtures_match_spectral_pigments_and_one_part_preserves_the_input() {
+    let mut p = program(json!([stroke(), stroke()]));
+    p["palette"] = json!({"blue":"#244db3","yellow":"#f2d23b","green":{"mix":[["blue",1],["yellow",1]]}});
+    p["passes"][0]["items"][0]["stroke"]["color"] = json!("green");
+    p["passes"][0]["items"][1]["stroke"]["color"] = json!({"mix":[["blue",7]]});
+    let colors = strokes(&p);
+    let blue = [36u8, 77, 179].map(|c| f32::from(c) / 255.);
+    let yellow = [242u8, 210, 59].map(|c| f32::from(c) / 255.);
+    let a = brushwork_kit::spectral::ks(blue.map(f64::from));
+    let b = brushwork_kit::spectral::ks(yellow.map(f64::from));
+    let expected = brushwork_kit::spectral::colour(&std::array::from_fn(|i| 0.5 * a[i] + 0.5 * b[i])).0.map(|v| (v * 255.).round() as f32 / 255.);
+    let green = |c: [f32; 3]| c[1] - c[0].max(c[2]);
+    assert!(green(expected) > green(blue) && green(expected) > green(yellow));
+    assert_eq!(colors[0].color, expected);
+    assert_eq!(colors[1].color, blue);
+}
+
+#[test]
+fn frames_count_whole_sweeps_and_dry_between_passes() {
+    let mut p = program(json!([stroke(), stroke()]));
+    p["passes"][0]["items"][0]["stroke"]["path"] = json!([[6, 15], [42, 18], [72, 22]]);
+    p["passes"][0]["items"][0]["stroke"]["width"] = json!(18);
+    let wet = json!({"stroke":{"seed":42,"tool":"flat","path":[[6,16],[72,22]],"width":12,"color":"#d94466","wet":1}});
+    p["passes"].as_array_mut().unwrap().push(json!({"name":"top","dry":true,"items":[wet]}));
+    let original = read(&p);
+    let mut frames = Vec::new();
+    let result = render_with(&original, Some(2), &mut |f| frames.push(f)).unwrap();
+    assert_eq!((result.brushstrokes, result.pieces, result.passes), (3, 4, 2));
+    assert_eq!(frames.iter().map(|f| (f.strokes_laid, f.after_pass.as_deref())).collect::<Vec<_>>(), [(2, None), (2, Some("paint")), (3, Some("top"))]);
+    assert_eq!(frames[0].rgb, frames[1].rgb);
+    assert_eq!(frames[2].rgb, result.rgb);
+    assert_eq!(result.rgb, render(&original).unwrap().rgb);
+    p["passes"][1]["dry"] = json!(false);
+    assert_ne!(result.rgb, render(&read(&p)).unwrap().rgb);
+    assert!(render_with(&original, Some(0), &mut |_| {}).is_err());
+}
+
+#[test]
+fn nib_carry_clip_and_brush_settings_reach_the_engine() {
+    use brushwork::{Nib, Painting, Picked, Sweep, Tool, Width, sweep_path};
+    let item = json!({"stroke":{"seed":28,"tool":"flat","nib":{"width":14,"angle":30,"edge":0.2},
+        "path":[[8,18],[35,32],[66,22]],"color":"#ff0000","alt":"#ffff00","carry":"#0000ff",
+        "load":1.5,"opacity":0.9,"pickup":1.5,"bend":0.1,"wet":0.8,"tooth":0.1,"alt_share":0.6,
+        "clip":{"points":[[12,12],[50,12],[50,50],[12,50]],"feather":2}}});
+    let p = read(&program(json!([item])));
+    assert!(matches!(p.expand().unwrap()[0].strokes[0].width, StrokeWidth::Nib(_)));
+    let mut painting = Painting::with_size(96, 64, [210u8, 184, 144].map(|v| f32::from(v) / 255.));
+    painting.keep_wet();
+    let ground = painting.lit();
+    let rgb = [1., 0., 0.];
+    let swept = Sweep {
+        alt: [1., 1., 0.],
+        picked: Picked::Along(&|t| [1. - t, 0., t]),
+        load: 1.5,
+        opacity: 0.9,
+        pickup: 1.5,
+        bend: 0.1,
+        wet: 0.8,
+        tooth: 0.1,
+        alt_share: 0.6,
+        ..Sweep::new(Tool::Flat, Width::Nib(Nib { width: 14., angle: 30f32.to_radians(), edge: 0.2 }), rgb, 28)
+    };
+    let mut mask = Vec::new();
+    for y in 10..52 {
+        for x in 10..52 {
+            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (12. - x).max(x - 50.);
+            let dy = (12. - y).max(y - 50.);
+            let signed = -dx.max(0.).hypot(dy.max(0.)) - dx.max(dy).min(0.);
+            let t = (0.5 + signed / 4.).clamp(0., 1.);
+            mask.push(t * t * (3. - 2. * t));
+        }
+    }
+    for piece in sweep_path(&[[8., 18.], [35., 32.], [66., 22.]], &swept) {
+        painting.stroke(&piece, Some((&mask, [10, 10], [42, 42])));
+    }
+    let expected = painting.lit();
+    assert_ne!(expected, ground);
+    assert_eq!(render(&p).unwrap().rgb, expected);
+}
+
+#[test]
+fn signed_cell_seeds_are_laid_in_hash_order() {
+    let mut p = program(json!([scatter()]));
+    p["regions"]["area"]["points"] = json!([[-8, -8], [16, -8], [16, 8], [-8, 8]]);
+    let seeds: Vec<_> = strokes(&p).iter().map(|s| s.seed).collect();
+    // Six cells at i = -1..=1 and j = -1..=0, sorted by channel 99.
+    assert_eq!(seeds, [0x0b2d4724, 0xda76e217, 0xcef4e78b, 0xd7690f24, 0x05172081, 0xf59202d0]);
+}
