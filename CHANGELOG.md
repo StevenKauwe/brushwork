@@ -38,6 +38,12 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   **No pixel changes.**
 - `paint_frame_revealed` / `paint_frame_async_revealed` show a frame as it is painted, in even steps through its
   shapes. The canvas page shows its painting being painted. **No pixel changes** to finished frames.
+- The canvas page's Stroke tool lays one brushstroke per drag (small, medium or large filbert), in its place among
+  the shapes. The page keeps the program format's `Brushstroke` and paints it with the new public
+  `Brushstroke::lay`, on the CPU and the GPU. `paint_frame_revealed` and `paint_frame_async_revealed` take an
+  optional inner `PaintObserver`, whose paint shows in the step it is laid in. `brushwork-program`'s PNG, hashing
+  and CLI dependencies sit behind its default `cli` feature; the page builds without them. **No pixel changes** to
+  anything painted without strokes.
 
 ## Known, for 0.7
 

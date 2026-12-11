@@ -41,7 +41,15 @@ fn canvas(program: &Program, ground: [f32; 3], passes: &[ExpandedPass]) -> Paint
 }
 
 impl Brushstroke {
-    fn lay(&self, painting: &mut Painting, mask: Option<&Mask>) -> usize {
+    /// Lay this stroke on `painting` as one sweep (the renderer lays each of a program's strokes this way), clipped
+    /// to its `clip` if it has one: the number of engine pieces laid. On a painting that records for the GPU only an
+    /// unclipped stroke can be laid (the engine needs a clip's mask handed over, which this cannot do).
+    pub fn lay(&self, painting: &mut Painting) -> usize {
+        let mask = self.clip.as_deref().map(|region| Mask::new(region, painting.size()));
+        self.lay_masked(painting, mask.as_ref())
+    }
+
+    fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>) -> usize {
         let width = match &self.width {
             StrokeWidth::Even(w) => Width::Even(*w),
             StrokeWidth::Points(ws) => Width::Points(ws),
@@ -121,7 +129,7 @@ pub(crate) fn render_frames(
         }
         for stroke in &pass.strokes {
             let mask = stroke.clip.as_deref().map(|r| &*masks.entry(r).or_insert_with(|| Mask::new(r, size)));
-            pieces += stroke.lay(&mut painting, mask);
+            pieces += stroke.lay_masked(&mut painting, mask);
             laid += 1;
             lit = None;
             if at_stroke(laid, total) {

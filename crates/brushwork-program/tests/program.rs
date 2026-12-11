@@ -75,6 +75,23 @@ fn rendering_twice_is_identical() {
 }
 
 #[test]
+fn laying_the_expanded_strokes_matches_the_render() {
+    let clipped = json!({"stroke":{"seed":42,"tool":"flat","path":[[4,32],[50,18],[90,26]],"width":14,"color":"#d94466",
+        "clip":{"points":[[24,8],[60,8],[60,40],[24,40]],"feather":2}}});
+    let mut doc = program(json!([stroke(), clipped]));
+    doc["canvas"] = json!({"width":96,"height":64,"ground":"#d2b890","weave":0.04,"varnish":1.1,"body":0.7});
+    let p = read(&doc);
+    let mut painting = brushwork::Painting::with_size(96, 64, [210u8, 184, 144].map(|v| f32::from(v) / 255.));
+    painting.weave = 0.04;
+    painting.varnish = 1.1;
+    painting.body = 0.7;
+    let pieces: usize = p.expand().unwrap()[0].strokes.iter().map(|s| s.lay(&mut painting)).sum();
+    let rendered = render(&p).unwrap();
+    assert_eq!(pieces, rendered.pieces);
+    assert_eq!(painting.lit(), rendered.rgb);
+}
+
+#[test]
 fn inserting_a_stroke_only_changes_its_footprint() {
     let mut p = program(json!([fill(), stroke()]));
     let before = render(&read(&p)).unwrap().rgb;
