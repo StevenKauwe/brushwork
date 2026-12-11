@@ -122,6 +122,13 @@ fn laying_lit_with_no_change_is_laying() {
     assert_eq!(count, 2);
     assert_eq!(stroke.lay_lit(&mut lit, &|_, c| c), count);
     assert_eq!(lit.lit(), plain.lit());
+    // and one whose second bristle colour differs from its colour, on half its bristles
+    let mut two = stroke.clone();
+    two.alt = [0.1, 0.2, 0.9];
+    two.brush.alt_share = 0.5;
+    two.lay(&mut plain);
+    two.lay_lit(&mut lit, &|_, c| c);
+    assert_eq!(lit.lit(), plain.lit());
 }
 
 #[test]
