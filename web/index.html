@@ -59,7 +59,7 @@
     <p>Draw flat shapes. An oil painter in pure Rust paints them, bristle by bristle.</p>
   </header>
   <div class="frame">
-    <canvas id="canvas" width="1024" height="576" data-state="flat" aria-label="Canvas: drag to draw a shape"></canvas>
+    <canvas id="canvas" width="1024" height="576" data-state="flat" aria-label="Canvas: drag to draw a shape or lay a stroke"></canvas>
     <span id="backend" hidden></span>
     <div id="bar"></div>
   </div>
@@ -76,6 +76,8 @@
     <button id="outline" aria-pressed="false">Outline</button>
     <button id="shadow" aria-pressed="false">Shadow (glaze)</button>
     <button id="glow" aria-pressed="false">Glow (a light)</button>
+    <button id="stroke" aria-pressed="false">Stroke (one brushstroke)</button>
+    <button id="brush">Brush: medium</button>
   </div>
   <div class="row">
     <span class="label">Light</span>
@@ -93,6 +95,7 @@
     there, in a colour mixed from it and the light. A glow is a light: luminous paint that lights the sky and the paint round it, and
     the scene's light comes from it. The painting runs on your device, in a Web Worker: on its graphics card where the browser
     offers WebGPU, otherwise on its processor (the label on the canvas says which).
+    With Stroke on, a drag lays one brushstroke in the brush's size; it is painted in its place among the shapes.
     <a href="photo.html">Fast photo painter</a> · <a href="https://github.com/StevenKauwe/brushwork">Source on GitHub</a> (MIT).
   </footer>
 </main>

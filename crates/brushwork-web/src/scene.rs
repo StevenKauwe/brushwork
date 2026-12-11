@@ -1,7 +1,15 @@
-//! What the page paints: flat shapes, as a film's shots would record them, and how they travel to the worker.
+//! The page's marks in drawing order, the shapes it records as a film, and how the marks travel to the worker.
 
+use brushwork::{ALT_SHARE, Tool};
 use brushwork_kit::{Col, ell_pts, rgb};
 use brushwork_paint::{Film, Lighting, Rec, Role, Shot, wash};
+use brushwork_program::{Brush, Brushstroke, StrokeWidth};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Mark {
+    Shape(Shape),
+    Stroke(Brushstroke),
+}
 
 /// One flat shape laid down on the page, in canvas pixels (the painted region's own coordinates).
 #[derive(Clone, Debug, PartialEq)]
@@ -61,47 +69,77 @@ pub struct Light {
 /// The palette the page offers.
 pub const PALETTE: [u32; 10] = [0x1B2A5A, 0x3E6E9E, 0xE8B866, 0xD9663A, 0xB5652F, 0x6E8B3D, 0x2F4A2A, 0x6B4A3A, 0xF2EEDC, 0x1D1A1F];
 
-/// Shapes as one flat list of numbers for postMessage: per shape `r g b flags id n x0 y0 x1 y1 ...`.
-pub fn encode(shapes: &[Shape]) -> Vec<f32> {
+/// One drag with the page's filbert, in the program format's canvas pixels and 8-bit sRGB colour. Its second bristle
+/// colour is the same a little deeper, so the stroke shows its bristles as a loaded brush does (with one colour it
+/// lay as a flat ribbon).
+pub fn stroke(col: Col, width: f64, seed: u32, path: Vec<[f64; 2]>) -> Brushstroke {
+    let eight = |c: f64| f32::from(c.round().clamp(0.0, 255.0) as u8) / 255.0;
+    Brushstroke {
+        seed,
+        path: path.into_iter().map(|p| p.map(|v| v as f32)).collect(),
+        width: StrokeWidth::Even(width as f32),
+        color: col.map(eight),
+        alt: col.map(|c| eight(c.round() * 0.86)),
+        carry: None,
+        clip: None,
+        brush: Brush { tool: Tool::Filbert, load: 1.0, opacity: 1.0, pickup: 0.3, wet: 0.0, tooth: 0.0, alt_share: ALT_SHARE, bend: 0.0 },
+    }
+}
+
+/// Page marks for postMessage: `r g b flags id n x0 y0 ...` for a shape. With flag bit 4 set,
+/// `seed_hi seed_lo width` take the place of `id` for a stroke. Both seed halves are exact in f32.
+pub fn encode(marks: &[Mark]) -> Vec<f32> {
     let mut v = vec![];
-    for s in shapes {
-        v.extend(s.col.iter().map(|c| *c as f32));
-        let kind = match s.kind {
-            Kind::Plain => 0,
-            Kind::Shadow => 1,
-            Kind::Glow => 2,
-        };
-        v.push((s.subject as u8 | (s.outline as u8) << 1 | kind << 2) as f32);
-        v.push(s.id as f32);
-        v.push(s.pts.len() as f32);
-        for p in &s.pts {
-            v.push(p[0] as f32);
-            v.push(p[1] as f32);
+    for mark in marks {
+        match mark {
+            Mark::Shape(s) => {
+                v.extend(s.col.map(|c| c as f32));
+                let kind = match s.kind {
+                    Kind::Plain => 0,
+                    Kind::Shadow => 1,
+                    Kind::Glow => 2,
+                };
+                v.push((s.subject as u8 | (s.outline as u8) << 1 | kind << 2) as f32);
+                v.extend([s.id as f32, s.pts.len() as f32]);
+                v.extend(s.pts.iter().flatten().map(|&x| x as f32));
+            }
+            Mark::Stroke(s) => {
+                let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
+                v.extend(s.color.map(|c| (c * 255.0).round()));
+                v.extend([(1 << 4) as f32, (s.seed >> 16) as f32, (s.seed & 0xffff) as f32, width, s.path.len() as f32]);
+                v.extend(s.path.as_flattened());
+            }
         }
     }
     v
 }
 
-pub fn decode(v: &[f32]) -> Vec<Shape> {
+pub fn decode(mut v: &[f32]) -> Vec<Mark> {
     let mut out = vec![];
-    let mut i = 0;
-    while i + 6 <= v.len() {
-        let col = [v[i] as f64, v[i + 1] as f64, v[i + 2] as f64];
-        let flags = v[i + 3] as u8;
-        let id = v[i + 4] as u32;
-        let n = v[i + 5] as usize;
-        i += 6;
-        if i + 2 * n > v.len() {
+    while v.len() >= 6 {
+        let col = [v[0], v[1], v[2]].map(f64::from);
+        let flags = v[3] as u8;
+        let is_stroke = flags & (1 << 4) != 0;
+        let header = if is_stroke { 8 } else { 6 };
+        let Some((fields, data)) = v.split_at_checked(header) else { break };
+        let n = fields[header - 1] as usize;
+        if n > data.len() / 2 {
             break;
         }
-        let pts = (0..n).map(|k| [v[i + 2 * k] as f64, v[i + 2 * k + 1] as f64]).collect();
-        i += 2 * n;
-        let kind = match (flags >> 2) & 3 {
-            1 => Kind::Shadow,
-            2 => Kind::Glow,
-            _ => Kind::Plain,
-        };
-        out.push(Shape { col, subject: flags & 1 != 0, outline: flags & 2 != 0, kind, id, pts });
+        let (points, tail) = data.split_at(2 * n);
+        let pts = points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
+        if is_stroke {
+            let seed = (fields[4] as u32) << 16 | fields[5] as u32;
+            out.push(Mark::Stroke(stroke(col, f64::from(fields[6]), seed, pts)));
+        } else {
+            let kind = match (flags >> 2) & 3 {
+                1 => Kind::Shadow,
+                2 => Kind::Glow,
+                _ => Kind::Plain,
+            };
+            out.push(Mark::Shape(Shape { col, subject: flags & 1 != 0, outline: flags & 2 != 0, kind, id: fields[4] as u32, pts }));
+        }
+        v = tail;
     }
     out
 }
@@ -150,8 +188,16 @@ fn shot(r: &mut Rec, _t: f64, _lt: f64) {
 
 /// A film of the shapes (one still shot) in a light, for `brushwork::paint_frame`. The shapes live on this thread.
 /// `w` is the width of the page's painted region.
-pub fn film(shapes: Vec<Shape>, light: Light, w: f64) -> Film {
-    SCENE.with(|s| *s.borrow_mut() = shapes);
+pub fn film(marks: &[Mark], light: Light, w: f64) -> Film {
+    SCENE.with(|s| {
+        *s.borrow_mut() = marks
+            .iter()
+            .filter_map(|m| match m {
+                Mark::Shape(shape) => Some(shape.clone()),
+                Mark::Stroke(_) => None,
+            })
+            .collect();
+    });
     LIGHT.with(|l| l.set(light));
     SCALE.with(|c| c.set(brushwork::WIDTH as f64 / w));
     Film::new("canvas", 1.0, vec![Shot::new(0.0, "canvas", shot)], "/brushwork/canvas/film")
@@ -165,7 +211,7 @@ pub const STYLE: brushwork::Style = brushwork::Style { cast: &["subject"], groun
 
 /// The scene that loads with the page, laid out for a canvas `w` x `h` (designed at 1024 x 576): an owl on a branch
 /// at dusk, under a big moon.
-pub fn sample(w: f64, h: f64) -> Vec<Shape> {
+pub fn sample(w: f64, h: f64) -> Vec<Mark> {
     let (sx, sy) = (w / 1024.0, h / 576.0);
     let at = |pts: Vec<[f64; 2]>| pts.into_iter().map(|[x, y]| [x * sx, y * sy]).collect::<Vec<_>>();
     let rect = |x: f64, y: f64, w: f64, h: f64| at(vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
@@ -197,7 +243,7 @@ pub fn sample(w: f64, h: f64) -> Vec<Shape> {
     ]
     .into_iter()
     .zip(1..)
-    .map(|(s, id)| Shape { id, ..s })
+    .map(|(s, id)| Mark::Shape(Shape { id, ..s }))
     .collect()
 }
 
@@ -211,17 +257,39 @@ mod tests {
         let back = decode(&encode(&s));
         assert_eq!(back.len(), s.len());
         for (a, b) in s.iter().zip(&back) {
+            let (Mark::Shape(a), Mark::Shape(b)) = (a, b) else { panic!("expected a shape") };
             assert_eq!((a.id, a.kind, a.subject, a.outline, a.pts.len()), (b.id, b.kind, b.subject, b.outline, b.pts.len()));
             assert!(a.pts.iter().zip(&b.pts).all(|(p, q)| (p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3));
         }
     }
 
     #[test]
+    fn strokes_and_shapes_survive_the_trip_in_order() {
+        let shape = Shape { col: rgb(0xd9663a), subject: true, outline: true, kind: Kind::Plain, id: 23, pts: vec![[8.5, 4.0], [12.0, 32.0], [2.0, 5.5]] };
+        let marks = [
+            Mark::Shape(shape.clone()),
+            Mark::Stroke(stroke([12.4, 45.6, 200.0], 12.0, 0xfedc_1235, vec![[1.0, 7.0], [23.4, 10.5], [30.1, 15.2]])),
+            Mark::Shape(Shape { subject: false, outline: false, kind: Kind::Glow, id: 41, ..shape }),
+            Mark::Stroke(stroke(rgb(0x3e6e9e), 48.0, u32::MAX, vec![[6.0, 2.0], [0.5, 0.25]])),
+        ];
+        assert_eq!(decode(&encode(&marks)), marks);
+    }
+
+    #[test]
+    fn a_page_stroke_is_the_program_formats_stroke() {
+        let s = stroke(rgb(0xd9663a), 24.0, 0x85ab_3217, vec![[270.25, 216.5], [380.0, 201.75], [498.0, 216.0]]);
+        let doc = serde_json::json!({"format": "brushwork-program/1", "canvas": {"width": 768, "height": 432, "ground": "#f2eedc"},
+            "passes": [{"name": "page", "items": [serde_json::to_value(&s).unwrap()]}]});
+        let program = brushwork_program::Program::from_json(&doc.to_string()).unwrap();
+        assert_eq!(program.expand().unwrap().remove(0).strokes, [s]);
+    }
+
+    #[test]
     fn the_sample_paints_in_its_region() {
         let (w, h) = (768usize, 432usize);
         brushwork::set_style(STYLE);
-        let rgb = brushwork::paint_frame(&film(sample(w as f64, h as f64), Light::default(), w as f64), 0.0, 1);
-        let blank = brushwork::paint_frame(&film(vec![], Light::default(), w as f64), 0.0, 1);
+        let rgb = brushwork::paint_frame(&film(&sample(w as f64, h as f64), Light::default(), w as f64), 0.0, 1);
+        let blank = brushwork::paint_frame(&film(&[], Light::default(), w as f64), 0.0, 1);
         let px = |img: &[u8], x: usize, y: usize| img[(y * brushwork::WI + x) * 3..(y * brushwork::WI + x) * 3 + 3].to_vec();
         // the owl's middle is painted; far outside the region the canvas is untouched
         assert_ne!(px(&rgb, 285, 187), px(&blank, 285, 187));
@@ -237,8 +305,9 @@ mod tests {
         let left = Shape { col: rgb(0x22325F), subject: false, outline: false, kind: Kind::Plain, id: 1, pts: rect_pts(40.0, 60.0, 200.0, 300.0) };
         let right = Shape { col: rgb(0x4A5C8E), id: 2, pts: rect_pts(430.0, 60.0, 300.0, 300.0), ..left };
         let owl = Shape { col: rgb(0xB5652F), subject: true, outline: true, id: 3, pts: ell_pts(580.0, 210.0, 90.0, 70.0, 32, 0.0), ..right };
-        let all = brushwork::paint_frame(&film(vec![left, right.clone(), owl.clone()], Light::default(), w as f64), 0.0, 1);
-        let without_left = brushwork::paint_frame(&film(vec![right, owl], Light::default(), w as f64), 0.0, 1);
+        let shapes = [Mark::Shape(left), Mark::Shape(right), Mark::Shape(owl)];
+        let all = brushwork::paint_frame(&film(&shapes, Light::default(), w as f64), 0.0, 1);
+        let without_left = brushwork::paint_frame(&film(&shapes[1..], Light::default(), w as f64), 0.0, 1);
         for y in 0..h {
             let start = (y * brushwork::WI + 400) * 3;
             let end = (y * brushwork::WI + w) * 3;

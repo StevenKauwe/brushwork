@@ -1,5 +1,6 @@
 //! A painting written as JSON, expanded into seeded brushstrokes and laid on the CPU.
 
+#[cfg(feature = "cli")]
 mod cli;
 mod color;
 mod expand;
@@ -13,6 +14,7 @@ use std::{fmt, sync::Arc};
 use brushwork::Tool;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "cli")]
 #[doc(hidden)]
 pub use cli::run_cli;
 pub use region::Region;

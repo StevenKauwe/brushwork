@@ -13,6 +13,7 @@ authors = ["Steven Kaai Kauwe"]
 brushwork = { path = "crates/brushwork" }
 brushwork-kit = { path = "crates/brushwork-kit" }
 brushwork-paint = { path = "crates/brushwork-paint" }
+brushwork-program = { path = "crates/brushwork-program", default-features = false }
 rayon = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }
