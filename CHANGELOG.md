@@ -20,6 +20,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 - **Oil pixel changes (films):** A frame's shapes are blocked in first with a lean, broad layer of their own
   colour. Their body strokes turn along the shape only near its edge, and the cut-in band round each shape is
   gone. The photo painters (`paint_body`, `run_photo` and the fast photo painter) are byte-identical.
+- **Oil pixel changes (films):** Cast subjects no longer throw an automatic shadow. A film that wants one draws
+  a shadow shape (`Po::shadow_of`). The photo painters are byte-identical.
 
 ## Known, for 0.7
 

@@ -51,8 +51,8 @@ static DEPTH: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy)]
 pub struct Style {
     /// The families (boil keys, matched as prefixes) of the film's characters. The painter models these as forms
-    /// in light, lets them cast shadows, paints them with smaller brushes and thicker paint, and looks at them.
-    /// Everything else is scenery.
+    /// in light, paints them with smaller brushes and thicker paint, and looks at them. A film says where their
+    /// shadows fall with shadow shapes (`Po::shadow_of`). Everything else is scenery.
     pub cast: &'static [&'static str],
     /// Families that are far away or have no substance (the sky, the distance): in mixed media they are watercolour.
     pub airy: &'static [&'static str],
@@ -3488,19 +3488,6 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
                     //    subjects (here: the outlined, smaller shapes).
                     let subject = is_cast(&it.family);
                     let (detail, body) = if subject { (0.8, 1.15) } else { (1.25, 0.7) };
-                    // (the shadow comes in by degrees as a form grows past the size that throws one)
-                    let shadow_k = smooth(30.0 * zoom, 42.0 * zoom, ext_max);
-                    if let (Some(sc), true) = (scene(), subject && shadow_k > 0.001) {
-                        let _shadow = Fade::set(shadow_k);
-                        // a form in light throws a shadow onto what is behind it: the same shape, moved away from the
-                        // light, glazed over whatever is there in its own shadow colour (it used to be laid as dark
-                        // paint, half of what was under it, which read as near-black patches on the owl), crisp where
-                        // it leaves the form. It is a shallow shadow (the form stands close to what it falls on).
-                        let lt = sc.l.towards(centre);
-                        let d = (ext_min * 0.2).min(26.0 * zoom);
-                        let cast: Vec<[f32; 2]> = pts.iter().map(|q| [q[0] - lt[0] * d, q[1] - lt[1] * d * 1.15]).collect();
-                        paint_cast_shadow(&mut p, &cast, Some(&pts), 0.6, 0.15, id ^ 0x5AD0);
-                    }
                     let (detail, body) = match scene() {
                         // brush and paint by attention as well: small and thick where the eye is, broad and thin elsewhere
                         Some(sc) => {
@@ -5669,8 +5656,8 @@ mod tests {
         let a = paint_frame_colour(&film, 0.0, 1);
         let b = paint_frame_colour(&film, 1.0, 1);
         // Follow each pixel well inside the shape, where the same strokes should still lie over the block-in.
-        // With both lattices on the shape the largest channel difference was 0.00069165 (mean 0.00008576).
-        // Anchoring just the block-in to the canvas raised it to 0.02836376 (mean 0.00025429).
+        // With both lattices on the shape the largest channel difference is 0.0016 (mean 0.00008). Anchoring just
+        // the block-in to the canvas raises it to 0.031 (mean 0.00026).
         let (mut largest, mut sum, mut channels) = (0.0f32, 0.0f64, 0u32);
         for y in -160..=160 {
             for x in -220..=220 {
@@ -5863,8 +5850,9 @@ mod tests {
     #[test]
     fn a_new_canvas_paints_as_it_always_has() {
         // `Painting::new` stays 1920 x 1080 on its toned ground. The ground and strokes, lit, keep their 0.5.0
-        // fingerprints. Only the dusk frame needs a new one now that its shapes are blocked in and have lost
-        // their cut-in band.
+        // fingerprints. Only the dusk frame has a new one: its shapes are blocked in and have lost their cut-in
+        // band, and its owl no longer throws an automatic shadow. (These are Linux x86_64 values, taken by CI; on
+        // macOS a few float functions round differently and this test fails on every commit.)
         let (ground, painted) = {
             let _style = styled(Style::DEFAULT);
             ZOOM.with(|z| z.set(1.0));

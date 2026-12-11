@@ -7,7 +7,7 @@ use brushwork_paint::{Film, Lighting, Rec, Role, Shot, wash};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     pub col: Col,
-    /// A subject: modelled in light, smaller brushes and thicker paint, throws a shadow, is looked at.
+    /// A subject: modelled in light, smaller brushes and thicker paint, is looked at.
     pub subject: bool,
     /// Drawn with the film's ink outline (stated on the shadow side, lost towards the light).
     pub outline: bool,
