@@ -2303,9 +2303,7 @@ fn paint_form_band(
             base_loss
         }
     };
-    let Some((mask, o, sz)) = shape_mask_with(pts, grow.max(1.0), Some(&lost)) else {
-        return None;
-    };
+    let (mask, o, sz) = shape_mask_with(pts, grow.max(1.0), Some(&lost))?;
     // the grid of strokes hangs on the shape's own centre, so it travels with the shape (and a big shape half off
     // the canvas keeps its strokes where they were)
     // A slot's identity is its lattice index (iu, iv) counted from the shape's own centroid, so it never depends

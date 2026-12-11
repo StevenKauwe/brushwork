@@ -35,6 +35,9 @@ fn canvas(program: &Program, ground: [f32; 3]) -> Painting {
     painting
 }
 
+/// What lights a stroke's pieces: a piece's centre (canvas pixels) and one of its colours, to that colour lit.
+type PieceLight<'a> = &'a dyn Fn([f32; 2], [f32; 3]) -> [f32; 3];
+
 impl Brushstroke {
     /// Lay this stroke on `painting` as one sweep (the renderer lays each of a program's strokes this way), clipped
     /// to its `clip` if it has one: the number of engine pieces laid. The renderer's canvas keeps its paint open
@@ -54,7 +57,7 @@ impl Brushstroke {
         self.lay_masked(painting, mask.as_ref(), Some(light))
     }
 
-    fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>, light: Option<&dyn Fn([f32; 2], [f32; 3]) -> [f32; 3]>) -> usize {
+    fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>, light: Option<PieceLight<'_>>) -> usize {
         let width = match &self.width {
             StrokeWidth::Even(w) => Width::Even(*w),
             StrokeWidth::Points(ws) => Width::Points(ws),
