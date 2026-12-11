@@ -394,6 +394,10 @@ impl Painting {
                 };
             }
         }
+        Painting::on_ground(col)
+    }
+
+    fn on_ground(col: Vec<[f32; 3]>) -> Painting {
         Painting {
             canvas: [WI, HI],
             fast_photo: false,
@@ -953,8 +957,17 @@ impl Painting {
 
     /// Light the paint's relief from the upper left and add the canvas weave where it is thin.
     pub fn lit(&self) -> Vec<u8> {
-        let mut out = vec![0u8; self.col.len() * 3];
-        self.light(|i| Some(self.col[i]), |_| 1.0, &mut out, 3, [0, 0], self.canvas);
+        self.lit_in([0, 0], self.canvas)
+    }
+
+    /// The 8-bit RGB of one rectangle of the canvas (`origin` its top left, `size` its width and height in pixels).
+    /// Exactly the pixels `lit` has there, row by row, for the price of lighting only that much.
+    /// Panics if the rectangle runs off the canvas.
+    pub fn lit_in(&self, origin: [usize; 2], size: [usize; 2]) -> Vec<u8> {
+        let [wi, hi] = self.canvas;
+        assert!(origin[0].saturating_add(size[0]) <= wi && origin[1].saturating_add(size[1]) <= hi, "the rectangle runs off the canvas");
+        let mut out = vec![0u8; size[0] * size[1] * 3];
+        self.light(|i| Some(self.col[i]), |_| 1.0, &mut out, 3, origin, size);
         out
     }
 
@@ -2997,13 +3010,20 @@ fn clip_seed(abs_frame: u32, every: u32) -> u32 {
 
 /// One frame, painted and lit, as 8-bit RGB (WIDTH x HEIGHT).
 pub fn paint_frame(film: &Film, t: f64, seed: u32) -> Vec<u8> {
+    paint_frame_in(film, t, seed, [0, 0], [WIDTH, HEIGHT])
+}
+
+/// Paint one frame and light only the given rectangle, for a page that shows only part of the frame.
+/// Its 8-bit RGB is exactly that rectangle of [`paint_frame`], row by row (see [`Painting::lit_in`]).
+pub fn paint_frame_in(film: &Film, t: f64, seed: u32, origin: [usize; 2], size: [usize; 2]) -> Vec<u8> {
     // (no clock unless asked for: there is none on wasm32-unknown-unknown)
     let t0 = timing().then(std::time::Instant::now);
     let p = paint_frame_painting(film, t, seed);
     let t1 = timing().then(std::time::Instant::now);
-    let px = p.lit();
+    let px = p.lit_in(origin, size);
     if let (Some(t0), Some(t1)) = (t0, t1) {
-        eprintln!("TIMING frame {:.3} s painted (planning + strokes), {:.3} s lit", (t1 - t0).as_secs_f64(), t1.elapsed().as_secs_f64());
+        let [w, h] = size;
+        eprintln!("TIMING frame {:.3} s painted (planning + strokes), {:.3} s lit ({w} x {h})", (t1 - t0).as_secs_f64(), t1.elapsed().as_secs_f64());
     }
     px
 }
@@ -3038,13 +3058,20 @@ pub async fn open_gpu() -> Result<String, String> {
 /// `paint_frame`. An error if the GPU is lost or rejects the work (paint the frame on the CPU instead).
 #[cfg(feature = "gpu")]
 pub async fn paint_frame_async(film: &Film, t: f64, seed: u32) -> Result<Vec<u8>, String> {
+    paint_frame_async_in(film, t, seed, [0, 0], [WIDTH, HEIGHT]).await
+}
+
+/// [`paint_frame_async`] with only one rectangle lit, for a page that shows only part of the frame.
+/// Its 8-bit RGB is exactly that rectangle of the whole frame, row by row (see [`Painting::lit_in`]).
+#[cfg(feature = "gpu")]
+pub async fn paint_frame_async_in(film: &Film, t: f64, seed: u32, origin: [usize; 2], size: [usize; 2]) -> Result<Vec<u8>, String> {
     let mut p = plan_frame(film, t, seed, backend() == Backend::Gpu);
     if let Some(r) = p.rec.take() {
         let (col, thick) = gpu::render_async(&r).await?;
         p.col = col;
         p.thick = thick;
     }
-    Ok(p.lit())
+    Ok(p.lit_in(origin, size))
 }
 
 /// Plan and paint a frame's strokes; with `record`, the strokes are written down for the GPU instead of laid
@@ -3084,14 +3111,12 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
         c.zoom *= std::env::var("OIL_ZOOM").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
         c
     });
-    let mut p = Painting::new();
     // a film may prime its canvas with a colour of its own (the canvas page: its linen)
-    if let Some(g) = style().ground.filter(|_| !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed)) {
-        let g = rgb01(g);
-        for v in [&mut p.col, &mut p.flat, &mut p.behind] {
-            v.fill(g);
-        }
-    }
+    let mut p = if let Some(g) = style().ground.filter(|_| !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed)) {
+        Painting::on_ground(vec![rgb01(g); WI * HI])
+    } else {
+        Painting::new()
+    };
     // GPU: everything is planned here as usual, and the strokes are laid on the GPU at the end. (Watercolour,
     // mixed media and bite holes paint the canvas directly here, so those frames stay on the CPU.)
     if record && !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed) && style().leaf_tags.is_empty() {
@@ -4969,6 +4994,24 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_lit_in_a_rectangle_is_that_rectangle_of_the_frame() {
+        let _style = styled(Style { cast: &["owl"], ..Style::DEFAULT });
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+        }
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let whole = paint_frame(&film, 0.0, 1);
+        for ([x, y], [w, h]) in [([0, 0], [1024, 576]), ([0, 0], [768, 432]), ([700, 300], [500, 400])] {
+            let region = paint_frame_in(&film, 0.0, 1, [x, y], [w, h]);
+            assert_eq!(region.len(), w * h * 3);
+            for (r, row) in region.chunks_exact(w * 3).enumerate() {
+                let at = ((y + r) * WIDTH + x) * 3;
+                assert!(row == &whole[at..at + w * 3], "rectangle at ({x}, {y}) differs from the frame on row {r}");
+            }
+        }
+    }
+
+    #[test]
     fn the_gpu_paints_what_the_cpu_paints() {
         // With `OIL_TEST_BACKEND=gpu`: a whole frame laid on the GPU agrees with the CPU's to the engine's GPU
         // tolerance (README, "CPU and GPU"): the GPU's own sin, exp and division move a handful of values by a few
@@ -5885,6 +5928,23 @@ mod tests {
         let colour = paint_frame_colour(&film, 0.0, 1);
         assert_eq!(colour[100 * WI + 100], rgb01(ground));
         assert_ne!(colour[540 * WI + 960], rgb01(ground));
+    }
+
+    #[test]
+    fn a_primed_canvas_is_the_toned_canvas_painted_over() {
+        let _style = styled(Style::DEFAULT);
+        let ground = rgb01(rgb(0xd8cfc0));
+        let primed = Painting::on_ground(vec![ground; WI * HI]);
+        let mut painted = Painting::new();
+        for v in [&mut painted.col, &mut painted.flat, &mut painted.behind] {
+            v.fill(ground);
+        }
+        assert!(primed.col == painted.col);
+        assert!(primed.flat == painted.flat);
+        assert!(primed.behind == painted.behind);
+        assert!(primed.thick == painted.thick);
+        assert!(primed.wet == painted.wet);
+        assert_eq!((primed.canvas, primed.view, primed.varnish, primed.weave), (painted.canvas, painted.view, painted.varnish, painted.weave));
     }
 
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];
