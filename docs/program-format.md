@@ -100,12 +100,16 @@ Each sweep has width `width × (1 + signed(30) × width_jitter)`, subject to the
 | --- | --- | --- |
 | `spacing` | Side length of an axis-aligned square cell in pixels | Required, positive |
 | `size` | Two widths `[min,max]` in pixels | Required, ordered, both greater than 0 through 1200 |
+| `size_bias` | Exponent for the width sample. Values above 1 favour small touches and values below 1 favour large touches | 1 (uniform), greater than 0 through 10 |
 | `aspect` | Two length/width ratios `[min,max]` | `[1,2]`, positive and ordered |
 | `bend` | Two bend settings `[min,max]` | Named brush bend at both ends, otherwise `[0,0]`. Ordered within −2 to 2 |
-| `density` | Fraction of touches to keep at full coverage | 1, from 0 to 1 |
+| `density` | Base probability of keeping a touch at full coverage | 1, from 0 to 1 |
+| `clump` | Object with a feature `size` in pixels and an `amount` controlling how strongly touches gather | Optional. Both numbers are required, with `size > 0` and `amount` from 0 to 1 |
 | `clip` | Boolean applying the generating region to each touch | False |
 
-Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre)`. Width, aspect and bend are sampled uniformly in their ranges. Length equals width times aspect. With `follow` false, two endpoints sit half a length from the centre along the sampled direction. With `follow` true, trace using that width and length.
+Scatter examines the cells touching the region's feathered bounds. Jitter each centre by up to half a cell on each axis. Keep a cell when its density sample is less than `density × coverage(centre) × m`, where `m` is 1 without clumping. For the uniform sample `u` from channel 4, the width is `min + (max − min) × u^size_bias`. At bias 1, use `u` directly. Aspect and bend are uniform in their ranges. Length equals width times aspect. With `follow` false, two endpoints sit half a length from the centre along the sampled direction. With `follow` true, trace using that width and length.
+
+For clumping, evaluate two octaves at the jittered canvas centre `[x,y]` in double precision. In an octave with scale `s` and channel `k`, set `gx = x / s`, `gy = y / s`, `X = floor(gx)` and `Y = floor(gy)`. Each integer lattice corner `(i,j)` has value `(h(seed XOR 0x6C756D70,i,j,k) >> 8) / 16777216`. Bilinearly interpolate the four corners from `(X,Y)` to `(X+1,Y+1)`, first across x and then along y, with weights `smooth(gx − X)` and `smooth(gy − Y)`, where `smooth(t) = t × t × (3 − 2 × t)`. Combine the samples as `c = (octave(size,21) + 0.35 × octave(size / 2.1,22)) / 1.35`. Set `t = clamp((c − 0.42) / (0.58 − 0.42), 0, 1)` and `m = 1 − amount + amount × smooth(t)`. The same seed gives the same clumps wherever regions overlap. Average density falls by a fraction of about `amount / 2`, so raise `density` to compensate.
 
 ### Cell identity and order
 
@@ -124,7 +128,7 @@ b = mix(a XOR (j × 0x85EBCA6B))
 h = mix(b XOR (k × 0xC2B2AE35))
 ```
 
-Channel 0 gives the stroke seed. For a random sample use `unit(k) = (h >> 8) / 16777216`, in [0,1), and `signed(k) = 2 × unit(k) − 1`. Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length, 5 for wobble, 30 for width jitter and 31 for lost-edge retention. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Channel 7 picks a colour. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
+Channel 0 gives the stroke seed. For a random sample use `unit(k) = (h >> 8) / 16777216`, in [0,1), and `signed(k) = 2 × unit(k) − 1`. Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length, 5 for wobble, 30 for width jitter and 31 for lost-edge retention. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Its clump octaves use channels 21 and 22, indexed by lattice corner with `seed XOR 0x6C756D70`. Channel 7 picks a colour. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
 
 ## Rendering and commands
 
