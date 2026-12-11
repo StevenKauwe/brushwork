@@ -60,7 +60,8 @@ found; the exact kinds aren't identified. `bone black` is set darker than monet.
 two reasons: his blacks are the deepest note in the picture, and the engine can't mix darker than its darkest
 pigment. *Egyptian Woman*'s hood measures `#15171d` in the Met's photograph. For dark greens and blues use the
 masstones, `viridian (masstone)` and `French ultramarine (masstone)`: the plain swatches are lighter than a
-full-strength oil drawdown (`pigments_note`).
+full-strength oil drawdown (`pigments_note`). Where a black must go below bone black's L* 7, use
+`lamp black (masstone)` (L* 2.8), an assumed carbon black for the very deepest note.
 
 Mix plenty. "You do not want dabs of colour," he said, "you want plenty of paint to paint with" (Heyneman). Haley's
 note says the same: "Do not starve your palette." He painted with no medium beyond the first rub-in: "The thicker you

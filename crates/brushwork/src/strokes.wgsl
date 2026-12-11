@@ -12,8 +12,8 @@ struct Cmd {
     x0: i32, x1: i32, y0: i32, y1: i32,
     kind: u32,
     clip_off: u32, clip_ox: i32, clip_oy: i32, clip_w: u32, clip_h: u32,
+    end_cut: u32, end_k: f32,
     pad0: u32, pad1: u32, pad2: u32, pad3: u32, pad4: u32, pad5: u32, pad6: u32, pad7: u32,
-    pad8: u32, pad9: u32,
 };
 
 @group(0) @binding(0) var<storage, read> cmds: array<Cmd>;
@@ -189,25 +189,38 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
         let r4 = hf(s.id ^ 0x3Cu, bu);
         let r5 = hf(s.id ^ 0x77u, bu);
         let t = clamp(across / s.nb, 0.0, 1.0);
-        let slant = (s.slant_k * (t - 0.5) + s.slant_c) * s.end_w;
-        let tt = 2.0 * t - 1.0;
         let big = smoothk(28.0, 80.0, s.width / s.z);
-        let round = (0.38 + 0.9 * big) * (tt * tt) * s.end_w;
-        // each bristle's tips blend into its neighbour's across the bristle
-        let bn = u32(b + 1);
-        let n1 = hf(s.id, bn);
-        let n2 = hf(s.id ^ 0x55u, bn);
-        let n5 = hf(s.id ^ 0x77u, bn);
-        let weight = smoothk(0.0, 1.0, across - f32(b));
-        let land_b = max((0.06 + 0.38 * r5) * s.end_w + slant + round, 0.0) / s.whole_len;
-        let land_n = max((0.06 + 0.38 * n5) * s.end_w + slant + round, 0.0) / s.whole_len;
-        let land_at = land_b + weight * (land_n - land_b);
-        let end_b = 1.0 - max((0.30 + 0.85 * (1.0 - r1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
-        let end_n = 1.0 - max((0.30 + 0.85 * (1.0 - n1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
-        let dry_at = end_b + weight * (end_n - end_b);
-        let landing = 0.25 + 0.35 * (r2 + weight * (n2 - r2));
-        let landed = smoothk(land_at, land_at + landing * s.end_w / s.whole_len, whole) * 1.0;
-        let lift_k = 1.0 - smoothk(dry_at - 0.10 * s.end_w / s.whole_len, dry_at + 0.12 * s.end_w / s.whole_len, whole);
+        var dry_at: f32;
+        var landed: f32;
+        var lift_k: f32;
+        if (s.end_cut != 0u) {
+            // cut ends: one straight line at each end, parallel, as soft as the sides
+            let o = s.end_k * (t - 0.5) * s.width;
+            let inset = 0.06 * s.end_w + 0.5 * abs(s.end_k) * s.width;
+            let land_at = (inset + o) / s.whole_len;
+            dry_at = 1.0 - (inset - o) / s.whole_len;
+            landed = smoothk(land_at, land_at + s.edge_soft / s.whole_len, whole);
+            lift_k = 1.0 - smoothk(dry_at - s.edge_soft / s.whole_len, dry_at, whole);
+        } else {
+            let slant = (s.slant_k * (t - 0.5) + s.slant_c) * s.end_w;
+            let tt = 2.0 * t - 1.0;
+            let round = (0.38 + 0.9 * big) * (tt * tt) * s.end_w;
+            // each bristle's tips blend into its neighbour's across the bristle
+            let bn = u32(b + 1);
+            let n1 = hf(s.id, bn);
+            let n2 = hf(s.id ^ 0x55u, bn);
+            let n5 = hf(s.id ^ 0x77u, bn);
+            let weight = smoothk(0.0, 1.0, across - f32(b));
+            let land_b = max((0.06 + 0.38 * r5) * s.end_w + slant + round, 0.0) / s.whole_len;
+            let land_n = max((0.06 + 0.38 * n5) * s.end_w + slant + round, 0.0) / s.whole_len;
+            let land_at = land_b + weight * (land_n - land_b);
+            let end_b = 1.0 - max((0.30 + 0.85 * (1.0 - r1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
+            let end_n = 1.0 - max((0.30 + 0.85 * (1.0 - n1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
+            dry_at = end_b + weight * (end_n - end_b);
+            let landing = 0.25 + 0.35 * (r2 + weight * (n2 - r2));
+            landed = smoothk(land_at, land_at + landing * s.end_w / s.whole_len, whole) * 1.0;
+            lift_k = 1.0 - smoothk(dry_at - 0.10 * s.end_w / s.whole_len, dry_at + 0.12 * s.end_w / s.whole_len, whole);
+        }
         var m_k = 1.0;
         if (s.mask_w > 0u) {
             let mx = x - s.mask_ox;

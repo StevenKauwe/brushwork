@@ -4,6 +4,23 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `Stroke::end`, `Sweep::end` and brushwork-program's knife field `end` (`Brush::end`, degrees): cut a stroke's ends
+  straight, square or at an angle, both ends parallel and as soft as its sides, instead of the brush's own rounded,
+  slanted landing and lift-off (paintings-B15). None (the default) keeps today's ends, so there are **no pixel
+  changes** for strokes that do not set it; strokes.wgsl mirrors the cut. The program format takes it on the knife
+  only. **Breaking for `Stroke`, `Sweep` and `brushwork_program::Brush` literals without `..`**: add `end: None`.
+- Handling profiles: `lamp black (masstone)` (`#0a0a0b`, renders L* 2.8) in the Vermeer, Sargent, Courbet and Monet
+  profiles, beside their bone or ivory black in each palette that has one (paintings-C9). With ultramarine masstone it
+  mixes to L* 3-5 at C* under 2, where bone black's mixtures stopped at L* 8. Data only: existing pigments keep their
+  hexes and programs carry their own palettes, so nothing already painted changes.
+- brushwork-program: a region takes `smooth` (paintings-B21): it then covers the smooth closed curve (centripetal
+  Catmull-Rom) through its points instead of their polygon, so an 8-point ellipse fills as an ellipse, not an octagon.
+  Absent or false keeps the polygon, so existing programs expand and render byte for byte as before.
+  **Breaking for `brushwork_program::Region` literals**: add `smooth: false`.
+- `Stroke::softness`, `Sweep::softness` and brushwork-program's brush field `softness` (`Brush::softness`): the width in pixels over
+  which a stroke's sides fade in (paintings-B22). None (the default) keeps the tool's own margin, so there are **no
+  pixel changes** for strokes that do not set it; the GPU lays it too. **Breaking for `Stroke`, `Sweep` and
+  `brushwork_program::Brush` literals without `..`**: add `softness: None`.
 - Broken paint breaks up continuously across the brush instead of into bristle-wide squares (paintings-C11). Each
   bristle used to read its own row of noise, so a dry-brush skip stopped dead at the bristle's side, and each
   bristle's tip ended at its own step: over set paint, at lift-off ends, in a knife's flecks and in a loaded brush's

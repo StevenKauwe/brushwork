@@ -65,6 +65,10 @@ strokes that follow the form and end ragged. Three tools do this:
   dried paint keeps its edge, so wet-into-wet is a lost edge and wet-on-dry is a found one.
 - A fill with `edge: "lost"` thins out across its region's `feather` instead of being cut there.
 - A generator with a `field` and `follow` runs its strokes round, out from, or along a form.
+- A stroke's `softness` fades its sides over that many pixels, on wet or set paint. The fade is inside the width, so
+  keep the width more than twice the softness for a full-value core; the side measures about 0.6 x `softness` from
+  10 % to 90 %. A soft-sided light on set paint is one stroke: a flat 110 px wide at `softness` 34 fades over about
+  20 px and keeps its value in the middle.
 
 **A form turns in value with `carry`, not with rings.** A wet light either keeps its value and keeps a near-crisp
 side, or melts and loses about 40% of its contrast, so neither turns a cheek over the 20-70 px a portrait's planes
@@ -127,12 +131,22 @@ scattered ones cannot.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
   Lay lights over a pass with `"dry": true`, or with `wet` 0. Wet touches also spread wider than their width (the
   melt), so a small wet mark swells a little: check small marks at 1:1.
+- A knife slab ends round, landing and lifting on a slanted curve. For a plane cut off straight, as a knife leaves a
+  rock face, give it `end`: 0 cuts both ends square, an angle up to 60 degrees cuts them obliquely and parallel. No
+  clip polygon per slab is needed. The cut takes about `tan(end) x width` of the slab's length, so keep slabs longer
+  than that.
+- The darkest a mixture paints is about its darkest pigment's swatch: bone black stops near L* 7. Profiles with a
+  black carry `lamp black (masstone)` (L* 2.8) for the very deepest notes, such as a black tablecloth at L* 2-3.
 - Judge softness at 1:1 by eye. The handling score can rise as passages blur, and his touches stay distinct with soft
   sides, not mush.
 - There is no "this region minus that one": lay a field's touches before the things that stand on it, or shape the
   field's region round them (a polygon can wind round a hole through a slit). Crop each hole to the outer ring:
   regions are even-odd, so the part of a hole outside the outer ring is filled, not cut, and its touches hide under
   whatever is laid later.
+- A region traced with few points prints its corners: an 8-point ellipse fills as an octagon, and even 28 points show
+  as facets. For a round form (a jug, a bowl, a head, a boulder) give the region `"smooth": true`: it then covers the
+  smooth closed curve through its points, so 8 points on an ellipse are enough (within about 1 % of its radius). Keep
+  straight-sided regions, and any region that winds round a hole through a slit, unsmoothed.
 - A `fill` lays its rows on a straight lattice at its flow's average angle, and axis-aligned under a `field`. On a
   strongly curving flow (round a head) its rows can leave bare stripes even with `follow`: overlap two fills with
   different seeds, or split the area into patches of one angle each.

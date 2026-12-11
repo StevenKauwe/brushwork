@@ -412,6 +412,17 @@ pub struct Stroke {
     /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
     /// below shows through in broken flecks.
     pub tooth: f32,
+    /// How soft the stroke's sides are: the width in pixels over which each side fades in, from nothing at the
+    /// footprint's edge to full cover inside it. None (the default) is the tool's own margin (about 1-4 px, wider on
+    /// a wider brush). The fade lies inside the stroke's width, so a full-value core needs a width of more than twice
+    /// it. `Dynamics::edge_softness` scales it as it scales the tool's own.
+    pub softness: Option<f32>,
+    /// How the stroke's ends are cut: None (the default) is the brush's own landing and lift-off (rounded, slanted at
+    /// random, ragged bristle by bristle); `Some(angle)` cuts both ends straight, `angle` radians from square across
+    /// the stroke (0 square; the two ends parallel, as a knife held at a slant leaves them) and as soft as the sides.
+    /// Made for the knife's slabs; a brush takes it too. Keep it within about 60 degrees: the cut takes
+    /// `tan(angle) x width` of the stroke's length.
+    pub end: Option<f32>,
     /// Part of a longer stroke: the bristles it shares with the rest, and whether the brush lands / lifts here.
     pub part: Option<(u32, bool, bool)>,
     /// Where this piece sits along the whole stroke it belongs to (0..1 at its two ends); (0, 1) on its own.
@@ -791,7 +802,8 @@ impl Painting {
             Tool::Knife => (0.0, 1.1 * self.body, 0.8),
         };
         let marks = marks * self.dynamics.bristles;
-        let edge_soft = edge_soft * self.dynamics.edge_softness;
+        let edge_soft = s.softness.unwrap_or(edge_soft) * self.dynamics.edge_softness;
+        let end_k = s.end.map(f32::tan);
         // the whole stroke's length (a piece of a sweep knows its share of it), and how far in from its ends the
         // bristles touch down and lift off: about a brush width, less on a touch too short to have that much
         let whole_len = (s.len / (s.span.1 - s.span.0).max(1e-3)).max(1.0);
@@ -921,6 +933,8 @@ impl Painting {
                 x1,
                 y0,
                 y1,
+                end_cut: end_k.is_some() as u32,
+                end_k: end_k.unwrap_or(0.0),
                 ..Default::default()
             };
             rec.push(cmd, pigment.then_some(&worked), bands);
@@ -992,31 +1006,45 @@ impl Painting {
                 // long line still reaches where it was drawn to and only its last width or so is ragged; a short
                 // touch keeps its ends in proportion.
                 let t = (across / nb).clamp(0.0, 1.0);
-                let slant = (slant_k * (t - 0.5) + slant_c) * end_w;
-                // (a big brush's ends are rounded and feathered, its outer hairs shorter and splayed: they land and lift
-                // well in from the middle ones, so its marks never end in a square slab with hard corners)
-                let round = (0.38 + 0.9 * big) * (2.0 * t - 1.0).powi(2) * end_w;
-                let bristle_end = |r: f32| 1.0 - ((0.30 + 0.85 * (1.0 - r)) * end_w - slant + round).max(0.18 * end_w) / whole_len;
-                // Each bristle's tips blend into its neighbour's across the bristle, so a stroke's ends (and the
-                // breakup that follows them) run continuously across the brush, never in steps at bristle sides.
-                let next = b + 1;
-                let [n1, n2, _, _, n5] = if (-1..=nbi).contains(&next) { bristles[(next + 1) as usize] } else { bristle(next) };
-                let weight = smooth(0.0, 1.0, across - b as f32);
-                let land = |r5: f32| ((0.06 + 0.38 * r5) * end_w + slant + round).max(0.0) / whole_len;
-                let land_at = land(r5) + weight * (land(n5) - land(r5));
-                let dry_at = bristle_end(r1) + weight * (bristle_end(n1) - bristle_end(r1));
-                let landing = 0.25 + 0.35 * (r2 + weight * (n2 - r2));
                 let q = if m_px > 0.0 { m_px / melt } else { 0.0 };
-                let landed = smooth(land_at, land_at + landing * end_w / whole_len, whole);
-                // Both tips, hence their weighted mean, are at least 0.18 end_w before the cut. The fade and cut
-                // gain the same forward extension, so the 0.12 end_w after dry_at leaves at least 0.06 end_w clear.
                 let ext = e_px / whole_len;
-                let lift_k = 1.0
-                    - smooth(
-                        dry_at - 0.10 * end_w / whole_len - END_LEAD * END_MELT * ext,
-                        dry_at + 0.12 * end_w / whole_len + (1.0 - END_LEAD) * END_MELT * ext,
-                        whole,
-                    );
+                let (dry_at, landed, lift_k) = if let Some(k) = end_k {
+                    // Cut ends: every bristle lands and lifts on one straight line at `end` from square (k its
+                    // tangent), the two ends parallel, each as soft as the sides. The line's far corner sits
+                    // 0.06 end_w in from the footprint's end, as the brush's longest tips do.
+                    let o = k * (t - 0.5) * s.width;
+                    let inset = 0.06 * end_w + 0.5 * k.abs() * s.width;
+                    let land_at = (inset + o) / whole_len;
+                    let dry_at = 1.0 - (inset - o) / whole_len;
+                    let landed = smooth(land_at, land_at + edge_soft / whole_len, whole);
+                    let lift_k = 1.0 - smooth(dry_at - edge_soft / whole_len - END_LEAD * END_MELT * ext, dry_at + (1.0 - END_LEAD) * END_MELT * ext, whole);
+                    (dry_at, landed, lift_k)
+                } else {
+                    let slant = (slant_k * (t - 0.5) + slant_c) * end_w;
+                    // (a big brush's ends are rounded and feathered, its outer hairs shorter and splayed: they land and
+                    // lift well in from the middle ones, so its marks never end in a square slab with hard corners)
+                    let round = (0.38 + 0.9 * big) * (2.0 * t - 1.0).powi(2) * end_w;
+                    let bristle_end = |r: f32| 1.0 - ((0.30 + 0.85 * (1.0 - r)) * end_w - slant + round).max(0.18 * end_w) / whole_len;
+                    // Each bristle's tips blend into its neighbour's across the bristle, so a stroke's ends (and the
+                    // breakup that follows them) run continuously across the brush, never in steps at bristle sides.
+                    let next = b + 1;
+                    let [n1, n2, _, _, n5] = if (-1..=nbi).contains(&next) { bristles[(next + 1) as usize] } else { bristle(next) };
+                    let weight = smooth(0.0, 1.0, across - b as f32);
+                    let land = |r5: f32| ((0.06 + 0.38 * r5) * end_w + slant + round).max(0.0) / whole_len;
+                    let land_at = land(r5) + weight * (land(n5) - land(r5));
+                    let dry_at = bristle_end(r1) + weight * (bristle_end(n1) - bristle_end(r1));
+                    let landing = 0.25 + 0.35 * (r2 + weight * (n2 - r2));
+                    let landed = smooth(land_at, land_at + landing * end_w / whole_len, whole);
+                    // Both tips, hence their weighted mean, are at least 0.18 end_w before the cut. The fade and cut
+                    // gain the same forward extension, so the 0.12 end_w after dry_at leaves at least 0.06 end_w clear.
+                    let lift_k = 1.0
+                        - smooth(
+                            dry_at - 0.10 * end_w / whole_len - END_LEAD * END_MELT * ext,
+                            dry_at + 0.12 * end_w / whole_len + (1.0 - END_LEAD) * END_MELT * ext,
+                            whole,
+                        );
+                    (dry_at, landed, lift_k)
+                };
                 // SPEED: the coverage below is this product times more factors in [0, 1], so (rounding being
                 // monotonic) if this is already too little to lay, the full product is too: skip the rest
                 if landed * lift_k * m_k <= 0.004 {
@@ -2459,6 +2487,8 @@ fn paint_form_band(
                     alt: shifted(lit, 0.96, -0.2),
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
+                    softness: None,
+                    end: None,
                     wet: 0.0,
                     opacity: opacity * 0.95 * e,
                     pickup: 0.08,
@@ -2570,6 +2600,8 @@ fn paint_form_band(
                 alt: own_alt,
                 alt_share: ALT_SHARE,
                 tooth: 0.0,
+                softness: None,
+                end: None,
                 wet: 0.0,
                 opacity: opacity * (0.86 + 0.12 * hf(id, 9)) * edge_k,
                 // (a found edge is cut in cleanly; where it is lost the brush drags the neighbour in; deep inside it
@@ -2922,6 +2954,10 @@ pub struct Sweep<'a> {
     /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
     /// below shows through in broken flecks.
     pub tooth: f32,
+    /// How soft the stroke's sides are, in pixels (`Stroke::softness`). None (the default): the tool's own.
+    pub softness: Option<f32>,
+    /// How the ends are cut, in radians from square (`Stroke::end`). None (the default): the brush's own.
+    pub end: Option<f32>,
     pub bend: f32,
     /// The sweep's bristles: its pieces share them, so their marks run on unbroken from one piece to the next.
     /// Two sweeps laid side by side want different ones.
@@ -2950,6 +2986,8 @@ impl<'a> Sweep<'a> {
             wet: 0.0,
             load: 1.0,
             tooth: 0.0,
+            softness: None,
+            end: None,
             bend: 0.0,
             ident,
             span: (0.0, 1.0),
@@ -3003,6 +3041,8 @@ pub fn sweep_path(path: &[[f32; 2]], s: &Sweep) -> Vec<Stroke> {
                 wet: s.wet,
                 load: s.load,
                 tooth: s.tooth,
+                softness: s.softness,
+                end: s.end,
                 part: Some((s.ident, j == 0 && s.span.0 <= 0.0, j == last && s.span.1 >= 1.0)),
                 span: (s0 + k * (walked / total), s0 + k * ((walked + l) / total)),
             }
@@ -3058,6 +3098,8 @@ fn sweep(
                     alt,
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
+                    softness: None,
+                    end: None,
                     wet: 0.0,
                     opacity: opacity * state,
                     pickup,
@@ -4191,6 +4233,8 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                                 alt: c,
                                 alt_share: ALT_SHARE,
                                 tooth: 0.0,
+                                softness: None,
+                                end: None,
                                 wet: 0.0,
                                 opacity: 0.98,
                                 pickup: 0.0,
@@ -4234,6 +4278,8 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                             alt,
                             alt_share: ALT_SHARE,
                             tooth: 0.0,
+                            softness: None,
+                            end: None,
                             wet: 0.0,
                             opacity: 0.97,
                             pickup: 0.06,
@@ -5904,6 +5950,8 @@ mod tests {
                     alt: [0.3, 0.4, 0.8],
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
+                    softness: None,
+                    end: None,
                     wet: 0.0,
                     opacity: 0.97,
                     pickup: 0.0,
@@ -6766,6 +6814,8 @@ mod tests {
             alt: [0.94, 0.66, 0.23],
             alt_share: ALT_SHARE,
             tooth: 0.0,
+            softness: None,
+            end: None,
             wet: 0.0,
             opacity: 1.0,
             pickup: 1.0,
@@ -7607,6 +7657,88 @@ mod tests {
         let sweep = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(18.0), [0.5; 3], 1) };
         for s in sweep_path(&[[4.0, 24.0], [92.0, 24.0]], &sweep) {
             p.stroke(&s, None);
+        }
+    }
+
+    /// One flat sweep of `width`, dark on the bare canvas, with `softness`; the painting after it (on the GPU with
+    /// `OIL_TEST_BACKEND=gpu`) and the share of the stroke's colour in each row of column 960, rows 440..640.
+    fn soft_sided(width: f32, softness: Option<f32>, gpu: bool) -> (Painting, Vec<f32>) {
+        let mut p = if gpu { bare() } else { Painting::new() };
+        let ground = p.col[100 * WI + 960];
+        let sweep = Sweep { softness, ..Sweep::new(Tool::Flat, Width::Even(width), [0.1; 3], 7) };
+        for s in sweep_path(&[[700.0, 540.0], [1220.0, 540.0]], &sweep) {
+            p.stroke(&s, None);
+        }
+        let p = done(p);
+        let share = (440..640).map(|y| (ground[0] - p.col[y * WI + 960][0]) / (ground[0] - 0.1)).collect();
+        (p, share)
+    }
+
+    /// How far a side of a soft-sided profile (from soft_sided) takes to go from 10 % to 90 % of its core's share.
+    fn side_10_90(share: &[f32]) -> f32 {
+        let core = share[100];
+        let first = |k: f32| share.iter().position(|&a| a >= k * core).unwrap() as f32;
+        first(0.9) - first(0.1)
+    }
+
+    #[test]
+    fn a_strokes_softness_widens_its_sides_and_keeps_its_core() {
+        // paintings-B22: a soft-sided light on set paint took three strokes; `softness` says it in one. Unset is
+        // the tool's own margin (the pixels of every stroke that doesn't say otherwise); 34 px gives a side about
+        // 20 px wide from 10 % to 90 %, with the same full-value core. With `OIL_TEST_BACKEND=gpu` the GPU lays the
+        // same (Cmd.edge_soft carries it).
+        let _style = styled(Style::DEFAULT);
+        let (_, own) = soft_sided(110.0, None, test_gpu());
+        let (soft_p, soft) = soft_sided(110.0, Some(34.0), test_gpu());
+        let (own_side, soft_side) = (side_10_90(&own), side_10_90(&soft));
+        assert!(own_side <= 4.0, "the flat's own side is {own_side} px");
+        assert!((18.0..=24.0).contains(&soft_side), "a softness of 34 px gives a {soft_side} px side");
+        assert!((soft[100] - own[100]).abs() < 0.02, "the core moved: {} against {}", soft[100], own[100]);
+        let (_, same) = soft_sided(110.0, Some(1.2 + 0.03 * 110.0), test_gpu());
+        assert_eq!(same, own, "softness at the tool's own margin is not the same stroke");
+        if test_gpu() {
+            let (cpu, _) = soft_sided(110.0, Some(34.0), false);
+            let (a, b) = (cpu.lit(), soft_p.lit());
+            let big = a.iter().zip(&b).filter(|(x, y)| x.abs_diff(**y) > 5).count();
+            assert!(big * 100_000 <= a.len(), "{big} values differ by more than 5 levels between the CPU and the GPU");
+        }
+    }
+
+    /// A knife slab 40 px wide from x 800 to 1000 along row 540, with `end`, on the bare canvas (on the GPU with
+    /// `OIL_TEST_BACKEND=gpu`): the painting, and in each row 526..554 the first column from 760 where the slab's
+    /// colour covers half the ground.
+    fn knife_slab(end: Option<f32>, gpu: bool) -> (Painting, Vec<f32>) {
+        let mut p = if gpu { bare() } else { Painting::new() };
+        let ground = p.col[100 * WI + 960];
+        let sweep = Sweep { end, ..Sweep::new(Tool::Knife, Width::Even(40.0), [0.1; 3], 11) };
+        for s in sweep_path(&[[800.0, 540.0], [1000.0, 540.0]], &sweep) {
+            p.stroke(&s, None);
+        }
+        let p = done(p);
+        let lands = (526..554).map(|y| (760..900).find(|&x| (ground[0] - p.col[y * WI + x][0]) / (ground[0] - 0.1) >= 0.5).unwrap() as f32).collect();
+        (p, lands)
+    }
+
+    #[test]
+    fn a_knifes_end_cuts_straight_at_its_angle() {
+        // paintings-B15: a knife slab always ended round; `end` cuts both its ends on one straight line. Square, the
+        // landing edge stays within 2 px of one column across the slab's middle (the knife's own end wanders over
+        // 6 px or more); at 30 degrees it runs at tan 30 = 0.58 px per row. With `OIL_TEST_BACKEND=gpu` the GPU lays
+        // the same (strokes.wgsl mirrors the cut).
+        let _style = styled(Style::DEFAULT);
+        let spread = |v: &[f32]| v.iter().fold(f32::MIN, |a, &b| a.max(b)) - v.iter().fold(f32::MAX, |a, &b| a.min(b));
+        let (_, own) = knife_slab(None, test_gpu());
+        let (_, square) = knife_slab(Some(0.0), test_gpu());
+        assert!(spread(&own) >= 6.0, "the knife's own end spans {} px", spread(&own));
+        assert!(spread(&square) <= 2.0, "a square end spans {} px", spread(&square));
+        let (oblique_p, oblique) = knife_slab(Some(30f32.to_radians()), test_gpu());
+        let slope = (oblique[oblique.len() - 1] - oblique[0]) / (oblique.len() - 1) as f32;
+        assert!((slope - 30f32.to_radians().tan()).abs() < 0.1, "a 30 degree end runs at {slope} px per row");
+        if test_gpu() {
+            let (cpu, _) = knife_slab(Some(30f32.to_radians()), false);
+            let (a, b) = (cpu.lit(), oblique_p.lit());
+            let big = a.iter().zip(&b).filter(|(x, y)| x.abs_diff(**y) > 5).count();
+            assert!(big * 100_000 <= a.len(), "{big} values differ by more than 5 levels between the CPU and the GPU");
         }
     }
 

@@ -78,6 +78,10 @@ pub struct Brush {
     pub tooth: f32,
     pub alt_share: f32,
     pub bend: f32,
+    /// How soft the stroke's sides are, in pixels (`brushwork::Stroke::softness`). None: the tool's own.
+    pub softness: Option<f32>,
+    /// A knife's ends cut straight, in degrees from square (`brushwork::Stroke::end`). None: the knife's own.
+    pub end: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
