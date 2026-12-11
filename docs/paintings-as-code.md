@@ -108,9 +108,21 @@ scattered ones cannot.
   hairy halos. Clip scatters that tile a form, or overlap the zones and lose the seam with a pass across it.
 - A `scatter`'s `density` stops at 1. For more touches inside each clump, lower `spacing`; for fewer clumps, set
   `clump.coverage` rather than thinning `density`, which thins the clumps too.
-- To measure a passage, use `impression sample <image> <box or poly:...> --against <reference> --clusters 3`. A mean
+- To measure a passage, use `impression sample <image> <box or poly:...> --against <reference> --clusters 4`. A mean
   can be right while the passage is wrong: the clusters show whether his light, dark and middle are there, or
-  averaged into one colour.
+  averaged into one colour (three clusters can hide a small dark). Steer a passage by its L* spread and its
+  clusters, not its mean. Where the reference sets a light beside a dark, lay them as patches that touch, each in its
+  own mixture; touches of both laid wet, or one mixture at the mean, give the middle colour he never painted.
+- Under a broken layer the lay-in shows. Long level sweeps of several colours print through the touches as rows:
+  lay a field's lay-in in short crossing sweeps, in the passage's middle values.
+- Complements in one mixture grey each other. That is how to make a grey, and how to lose a vibrating field: keep a
+  field's pinks and greens as separate touches, close in value, rather than one mixed colour.
+- To quiet a family of touches that reads as camouflage without losing its hues, make each member a palette mixture
+  of itself and the family's own mixture (palette entries can mix named mixtures). Quiet only where the reference is
+  quiet; elsewhere it kills the colour variety his has.
+- `tooth` decides how much a stroke skips the canvas's raised grain, so it depends on the weave. On a fine weave
+  (`weave` about 0.03), tooth 0.5 lays nothing on bare canvas, 0.3 leaves sparse specks, and 0.15-0.2 gives a broken
+  dry pull.
 - Scratch files go in your own work folder, never a shared temporary path.
 - Try brushes and mixtures on small test programs (a 300 px canvas renders in milliseconds); `expand` prints every
   colour resolved to hex. Tests are not revisions.
