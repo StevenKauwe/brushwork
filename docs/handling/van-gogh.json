@@ -65,15 +65,17 @@
     "emerald green": "#20a36c",
     "viridian": "#1d6b5a",
     "viridian (masstone)": "#264b40",
-    "French ultramarine (masstone)": "#1d255d"
+    "French ultramarine (masstone)": "#1d255d",
+    "yellow ochre deep (masstone)": "#a56c3c"
   },
-  "pigments_note": "The two '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks.",
+  "pigments_note": "The '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2; French yellow ochre deep PY43 L* 52.4 a* 17.9 b* 38.4, RGB 165 108 60 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The ochre deep is a modern paint standing in for the natural yellow ochre his palette documents (letter 674), not the tube he used: a full-strength drawdown, darker than the light-end 'yellow ochre' swatch. The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks.",
   "palettes": {
     "Paris 1887": [
       "lead white",
       "zinc white",
       "chrome yellow",
       "yellow ochre",
+      "yellow ochre deep (masstone)",
       "red earth",
       "vermilion",
       "carmine",
@@ -90,6 +92,7 @@
       "chrome orange",
       "orange lead",
       "yellow ochre",
+      "yellow ochre deep (masstone)",
       "vermilion",
       "geranium lake",
       "carmine",
@@ -109,6 +112,7 @@
       "chrome yellow",
       "orange lead",
       "yellow ochre",
+      "yellow ochre deep (masstone)",
       "red earth",
       "vermilion",
       "geranium lake",
@@ -128,6 +132,7 @@
       "chrome yellow",
       "orange lead",
       "yellow ochre",
+      "yellow ochre deep (masstone)",
       "red earth",
       "vermilion",
       "geranium lake",
