@@ -19,7 +19,7 @@ A program describes a canvas and an ordered series of passes. The CPU renderer e
 | --- | --- | --- |
 | `width`, `height` | Integer side lengths in pixels | Required, each 16 through 2048 |
 | `ground` | Colour covering the bare canvas | Required |
-| `weave` | Number controlling the height of the canvas threads in the light | 0.02 |
+| `weave` | Number controlling the height of the irregular canvas grain in the light (no regular threads) | 0.02 |
 | `varnish` | Number multiplying the lit paint's chroma | 1.2 |
 | `body` | Number controlling paint thickness and relief lighting | 0.4 |
 
