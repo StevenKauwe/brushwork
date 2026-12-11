@@ -91,6 +91,8 @@ const _: () = assert!(std::mem::size_of::<Cmd>() == 64 * 4);
 /// The strokes of one frame, in the order they were planned, and what they need.
 pub(crate) struct Recorder {
     pub canvas: [usize; 2],
+    /// The first stroke this recorder could not lay makes the whole render fail.
+    pub(super) refused: Option<String>,
     last_worked: Option<([[[f32; 3]; 9]; 2], u32)>,
     pub initial_thick: Option<Vec<f32>>,
     pub cmds: Vec<Cmd>,
@@ -111,6 +113,7 @@ impl Recorder {
     pub fn new(ground: Vec<[f32; 3]>) -> Recorder {
         Recorder {
             canvas: [super::WI, super::HI],
+            refused: None,
             last_worked: None,
             initial_thick: None,
             cmds: vec![],
@@ -405,6 +408,9 @@ mod backend {
     /// and paint thickness. The same work as [`render_async`], which a browser has to use.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn render(r: &Recorder) -> (Vec<[f32; 3]>, Vec<f32>) {
+        if let Some(reason) = &r.refused {
+            panic!("{reason}");
+        }
         pollster::block_on(render_async(r)).unwrap_or_else(|e| panic!("oil painter: {e}"))
     }
 
@@ -413,6 +419,9 @@ mod backend {
     /// awaiting task. Natively the device is polled until the work is done, so the future is ready when first
     /// polled. An error if the device is lost or rejects the work.
     pub(crate) async fn render_async(r: &Recorder) -> Result<(Vec<[f32; 3]>, Vec<f32>), String> {
+        if let Some(reason) = &r.refused {
+            return Err(reason.clone());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if current().is_none() {
             open().await?;

@@ -167,6 +167,8 @@ fn softness(family: &str) -> f32 {
 const VARNISH: f32 = 1.2;
 /// How much the canvas weave shows, unless a painting says otherwise (`Painting::weave`).
 const WEAVE: f32 = 0.02;
+/// How high the canvas threads stand for a brush skimming them, in paint thickness, at the default weave.
+const THREADS: f32 = 0.25;
 /// The film's canvas: `Painting::new` and every frame are 1920 x 1080 (`Painting::with_size` makes others).
 pub const WI: usize = 1920;
 pub const HI: usize = 1080;
@@ -175,8 +177,10 @@ const SMALLEST: f32 = 7.0;
 /// How much of the wet paint under a stroke its brush carries along. What is under a stroke changes from frame to
 /// frame as things move, so in a film this is kept modest or the colours flicker.
 const STEADY_PICKUP: f32 = 0.18;
-/// How much the paint stands up (ridges, lips, gloss). 1 = thick impasto; lower = paint as a means to an end.
+/// How far the paint stands up unless a painting says otherwise (`Painting::body`).
 const BODY: f32 = 0.4;
+/// How many of a brush's bristles carry its second colour unless a stroke says otherwise.
+pub const ALT_SHARE: f32 = 0.22;
 /// How much extra pigment a wash leaves along its edge (see `Mask::composite`).
 const EDGE_DEPOSIT: f64 = 2.5;
 
@@ -239,7 +243,7 @@ pub struct Painting {
     mix_cache: Option<MixCache>,
     pub dynamics: Dynamics,
     pub col: Vec<[f32; 3]>,
-    /// The picture in plain colour, shape by shape, with no brushwork. STEADINESS: a brush picks up "what is
+    /// The picture in plain colour, shape by shape, with no brushwork. STEADINESS: `Stroke::pickup` takes "what is
     /// under it" from here, not from the painted canvas, whose exact state depends on every stroke before and
     /// would make one stroke's small change spread through all the strokes over it. (Empty on a canvas from
     /// `with_size` until a scene painter paints on it: strokes alone read it as the ground.)
@@ -266,11 +270,17 @@ pub struct Painting {
     /// How much the canvas weave shows in the light: the height of its threads, as paint thickness (it shows where
     /// the paint is thin, and not at all at 0). 0.02 unless set.
     pub weave: f32,
+    /// How far the paint stands up and how strongly its relief is lit: 0.4 unless set (thin paint that only just
+    /// shows how it was put on); 1 is heavy impasto.
+    pub body: f32,
     /// A canvas from `with_size` whose plain picture (`flat`, `behind`, `wet`) is not made yet: its ground. Strokes
     /// alone never need it; a scene painter makes it (`plain`) before it paints.
     lean: Option<[f32; 3]>,
     /// How much of each pixel the strokes cover, when kept (`keep_coverage`).
     coverage: Option<Box<Coverage>>,
+    /// How much of the paint at each pixel is still wet (0 to 1), when kept (`keep_wet`): fresh paint is open;
+    /// `dry` sets it.
+    open: Option<Vec<f32>>,
     /// Where the canvas sits on a larger one it is a window onto (`with_origin`): its weave is that one's.
     origin: [usize; 2],
 }
@@ -313,10 +323,22 @@ pub struct Stroke {
     pub col: [f32; 3],
     /// A second colour some bristles carry (broken colour).
     pub alt: [f32; 3],
+    /// The share of the bristles that carry `alt` (0 to 1): `ALT_SHARE` leaves faint streaks; about 0.5 is a brush
+    /// loaded with two colours, unmixed.
+    pub alt_share: f32,
     pub opacity: f32,
     /// How much wet paint the brush picks up from the canvas.
     pub pickup: f32,
+    /// How much the brush works into paint that is still wet under it (0 to 1): at each pixel the colour it lays
+    /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
+    /// lays its own colour over whatever is there. Needs `keep_wet`.
+    pub wet: f32,
     pub load: f32,
+    /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
+    /// everything; above 0 it lays paint only where the surface (the paint already there plus the canvas's threads)
+    /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
+    /// below shows through in broken flecks.
+    pub tooth: f32,
     /// Part of a longer stroke: the bristles it shares with the rest, and whether the brush lands / lifts here.
     pub part: Option<(u32, bool, bool)>,
     /// Where this piece sits along the whole stroke it belongs to (0..1 at its two ends); (0, 1) on its own.
@@ -414,8 +436,10 @@ impl Painting {
             view: 1.0,
             varnish: VARNISH,
             weave: WEAVE,
+            body: BODY,
             lean: None,
             coverage: None,
+            open: None,
             origin: [0, 0],
         }
     }
@@ -445,8 +469,10 @@ impl Painting {
             view: 1.0,
             varnish: VARNISH,
             weave: WEAVE,
+            body: BODY,
             lean: Some(ground),
             coverage: None,
+            open: None,
             origin: [0, 0],
         }
     }
@@ -506,6 +532,24 @@ impl Painting {
         self.coverage.as_ref().map(|c| &c.a[..])
     }
 
+    /// Keep track of wet paint from here on. Paint already on the canvas counts as set. Like `keep_coverage`,
+    /// this is opt-in, changes no pixels by itself and is kept by CPU strokes only.
+    pub fn keep_wet(&mut self) {
+        self.open = Some(vec![0.0; self.col.len()]);
+    }
+
+    /// End the session by setting all open paint kept by `keep_wet`. The next stroke goes onto dry paint.
+    pub fn dry(&mut self) {
+        if let Some(open) = &mut self.open {
+            open.fill(0.0);
+        }
+    }
+
+    /// How much paint at each pixel is still open (0 to 1, row by row), if kept by `keep_wet`.
+    pub fn open_paint(&self) -> Option<&[f32]> {
+        self.open.as_deref()
+    }
+
     /// The same canvas with its paint layers replaced (for tests).
     #[cfg(test)]
     fn with_layers(col: Vec<[f32; 3]>, flat: Vec<[f32; 3]>, thick: Vec<f32>) -> Painting {
@@ -526,8 +570,10 @@ impl Painting {
             view: 1.0,
             varnish: VARNISH,
             weave: WEAVE,
+            body: BODY,
             lean: None,
             coverage: None,
+            open: None,
             origin: [0, 0],
         }
     }
@@ -624,16 +670,16 @@ impl Painting {
             Tool::Knife => 1.0,
         };
         let (marks, lips, edge_soft) = match s.tool {
-            // BODY scales the paint's relief: 1 is thick impasto, the default is thin paint that only just shows
-            // how it was put on
+            // The painting's body scales the relief: 1 is thick impasto, the default is thin paint that only just
+            // shows how it was put on
             // (the sides of a big brush are not razor-cut: its outer hairs splay and carry less paint, so its
             // margin softens with its width, and broad strokes overlap as soft-sided bands, never as rectangles)
-            Tool::Flat => (0.26 * BODY, 0.6 * BODY, 1.2 + 0.03 * s.width),
-            Tool::Filbert => (0.2 * BODY, 0.5 * BODY, 2.2 + 0.03 * s.width),
+            Tool::Flat => (0.26 * self.body, 0.6 * self.body, 1.2 + 0.03 * s.width),
+            Tool::Filbert => (0.2 * self.body, 0.5 * self.body, 2.2 + 0.03 * s.width),
             // a fine round loaded with paint (a rigger) leaves a line with clean sides: its soft margin shrinks with
             // the line, so a thin line stays a line and two close ones stay two
-            Tool::Round => (0.07 * BODY, 0.2 * BODY, (0.55 + 0.14 * s.width).min(1.4)),
-            Tool::Knife => (0.0, 1.1 * BODY, 0.8),
+            Tool::Round => (0.07 * self.body, 0.2 * self.body, (0.55 + 0.14 * s.width).min(1.4)),
+            Tool::Knife => (0.0, 1.1 * self.body, 0.8),
         };
         let marks = marks * self.dynamics.bristles;
         let edge_soft = edge_soft * self.dynamics.edge_softness;
@@ -668,6 +714,10 @@ impl Painting {
             Some(((lo.floor() as i32 - 1).max(x0), (hi.ceil() as i32 + 1).min(x1)))
         };
         if let Some(rec) = self.rec.as_mut() {
+            if s.wet != 0.0 || s.tooth != 0.0 || s.alt_share != ALT_SHARE {
+                rec.refused.get_or_insert_with(|| "a stroke uses wet, tooth or alt_share, which the GPU does not lay yet: paint this canvas on the CPU".into());
+                return;
+            }
             // GPU: write the finished stroke down, with the x range it can touch in each band of 16 rows (for
             // binning). Each strip's x range is linear in dy, so over a band its extremes are at the band's first and
             // last rows; the union over those two rows of each strip, intersected, holds every row's span.
@@ -844,6 +894,14 @@ impl Painting {
                     a *= smooth(0.25, 0.45, noise(u / (7.0 * z), v / (2.5 * z), id ^ 77) + 0.35 * (1.0 - whole));
                 }
                 a *= m_k;
+                let i = y as usize * width + x as usize;
+                if s.tooth > 0.0 {
+                    let (xf, yf) = ((x as usize + self.origin[0]) as f32, (y as usize + self.origin[1]) as f32);
+                    let g = 0.5 + 0.5 * (xf * 1.55).sin() * (yf * 1.55).sin();
+                    let surface = self.thick[i] + THREADS * (self.weave / WEAVE) * g;
+                    let jitter = 0.12 * (noise(u / (3.0 * z), b as f32 * 1.7, id ^ 0x5A5A) - 0.5);
+                    a *= smooth(s.tooth - 0.12, s.tooth + 0.12, surface + jitter);
+                }
                 if a <= 0.004 {
                     continue;
                 }
@@ -851,10 +909,9 @@ impl Painting {
                 let ridge = 1.0 - marks + marks * ((across - b as f32) * std::f32::consts::PI).sin();
                 // paint squeezed out to the sides of the brush stands up in a lip
                 let lip = (-((half - v.abs()) / (0.10 * s.width + z)).powi(2)).exp();
-                let streak = if r3 < 0.22 { 0.6 } else { 0.0 } * (0.5 + 0.5 * r4);
+                let streak = if r3 < s.alt_share { 0.6 } else { 0.0 } * (0.5 + 0.5 * r4);
                 let pick = (s.pickup * STEADY_PICKUP * (0.4 + 1.2 * r2) * (0.5 + whole)).clamp(0.0, 0.85);
                 let tone = 1.0 + 0.07 * (r4 - 0.5) + 0.03 * lip;
-                let i = y as usize * width + x as usize;
                 let mut c = [0.0f32; 3];
                 if pigment {
                     let at = pick / 0.85 * 8.0;
@@ -870,12 +927,22 @@ impl Painting {
                         c[k] = ((own + (under[k] - own) * pick) * tone).clamp(0.0, 1.0);
                     }
                 }
+                if s.wet > 0.0 {
+                    let open = self.open.as_ref().expect("a wet stroke needs Painting::keep_wet first");
+                    let m = (s.wet * open[i] * (0.55 + 0.45 * r2)).min(0.9);
+                    if m > 0.004 {
+                        c = km_mix(c, self.col[i], m);
+                    }
+                }
                 let cover = a * s.opacity;
                 for k in 0..3 {
                     self.col[i][k] += (c[k] - self.col[i][k]) * cover;
                 }
                 if let Some(cv) = self.coverage.as_mut() {
                     cv.a[i] += (1.0 - cv.a[i]) * cover;
+                }
+                if let Some(open) = self.open.as_mut() {
+                    open[i] += (1.0 - open[i]) * cover;
                 }
                 // thickness: most where the loaded brush lands, least where it lifts; a new stroke flattens what it crosses
                 let lay = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + lips * lip) * knife_k * size_k * ridge_k;
@@ -1098,8 +1165,8 @@ impl Painting {
                 let Some(c) = col(y * wi + x) else {
                     continue;
                 };
-                let gx = (hgt(x + 1, y) - hgt(x.saturating_sub(1), y)) * 1.9 * BODY * self.view;
-                let gy = (hgt(x, y + 1) - hgt(x, y.saturating_sub(1))) * 1.9 * BODY * self.view;
+                let gx = (hgt(x + 1, y) - hgt(x.saturating_sub(1), y)) * 1.9 * self.body * self.view;
+                let gy = (hgt(x, y + 1) - hgt(x, y.saturating_sub(1))) * 1.9 * self.body * self.view;
                 let inv = 1.0 / (gx * gx + gy * gy + 1.0).sqrt();
                 let n = [-gx * inv, -gy * inv, inv];
                 let diff = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]) / l[2];
@@ -1108,7 +1175,7 @@ impl Painting {
                 // a little richer, as varnished paint is
                 let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
                 for k in 0..3 {
-                    let v = (grey + (c[k] - grey) * self.varnish) * shade + spec.max(0.0) * 0.30 * BODY;
+                    let v = (grey + (c[k] - grey) * self.varnish) * shade + spec.max(0.0) * 0.30 * self.body;
                     out[at(x, y) + k] = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                 }
             }
@@ -1714,6 +1781,15 @@ fn flat_under_sized(flat: impl Fn(usize) -> [f32; 3], x: f32, y: f32, r: f32, [w
     sum
 }
 
+/// Mix the paint a bristle lays with the open paint it touches, by their absorption and scattering.
+fn km_mix(a: [f32; 3], b: [f32; 3], m: f32) -> [f32; 3] {
+    let ka = brushwork_kit::spectral::ks(a.map(f64::from));
+    let kb = brushwork_kit::spectral::ks(b.map(f64::from));
+    let m = f64::from(m);
+    let mixed = std::array::from_fn(|band| ka[band] * (1.0 - m) + kb[band] * m);
+    brushwork_kit::spectral::colour(&mixed).0.map(|v| (v as f32).clamp(0.0, 1.0))
+}
+
 /// How much of the plain picture around (x, y) is paint (not the bare ground), over the same patch `flat_under`
 /// averages.
 fn wet_under(wet: &[f32], x: f32, y: f32, r: f32) -> f32 {
@@ -2045,6 +2121,9 @@ fn paint_form_band(
                     bend: 0.06,
                     col: lit,
                     alt: shifted(lit, 0.96, -0.2),
+                    alt_share: ALT_SHARE,
+                    tooth: 0.0,
+                    wet: 0.0,
                     opacity: opacity * 0.95 * e,
                     pickup: 0.08,
                     load: 0.3,
@@ -2148,6 +2227,9 @@ fn paint_form_band(
                 bend: (0.12 + (hf(id, 7) - 0.5) * 0.2) / long,
                 col: own,
                 alt: own_alt,
+                alt_share: ALT_SHARE,
+                tooth: 0.0,
+                wet: 0.0,
                 opacity: opacity * (0.86 + 0.12 * hf(id, 9)) * edge_k,
                 // (a found edge is cut in cleanly; where it is lost the brush drags the neighbour in; deep inside it
                 // carries its own paint. A light's paint is kept clean: the moon used to drag the night sky up through
@@ -2478,11 +2560,23 @@ pub struct Sweep<'a> {
     pub col: [f32; 3],
     /// A second colour some bristles carry (broken colour).
     pub alt: [f32; 3],
+    /// The share of the bristles that carry `alt` (0 to 1): `ALT_SHARE` leaves faint streaks; about 0.5 is a brush
+    /// loaded with two colours, unmixed.
+    pub alt_share: f32,
     pub picked: Picked<'a>,
     pub opacity: f32,
     /// How much wet paint the brush picks up from the canvas.
     pub pickup: f32,
+    /// How much the brush works into paint that is still wet under it (0 to 1): at each pixel the colour it lays
+    /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
+    /// lays its own colour over whatever is there. Needs `keep_wet`.
+    pub wet: f32,
     pub load: f32,
+    /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
+    /// everything; above 0 it lays paint only where the surface (the paint already there plus the canvas's threads)
+    /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
+    /// below shows through in broken flecks.
+    pub tooth: f32,
     pub bend: f32,
     /// The sweep's bristles: its pieces share them, so their marks run on unbroken from one piece to the next.
     /// Two sweeps laid side by side want different ones.
@@ -2499,7 +2593,23 @@ impl<'a> Sweep<'a> {
     /// A whole stroke of `tool` in `col`, `width` wide, with bristles `ident`: opaque, a clean brush (no broken
     /// colour, nothing picked up), a load of 1, no bend. Set the rest with `Sweep { load: 1.4, ..Sweep::new(..) }`.
     pub fn new(tool: Tool, width: Width<'a>, col: [f32; 3], ident: u32) -> Sweep<'a> {
-        Sweep { tool, width, col, alt: col, picked: Picked::Same(col), opacity: 1.0, pickup: 0.0, load: 1.0, bend: 0.0, ident, span: (0.0, 1.0), along: 0.0 }
+        Sweep {
+            tool,
+            width,
+            col,
+            alt: col,
+            alt_share: ALT_SHARE,
+            picked: Picked::Same(col),
+            opacity: 1.0,
+            pickup: 0.0,
+            wet: 0.0,
+            load: 1.0,
+            tooth: 0.0,
+            bend: 0.0,
+            ident,
+            span: (0.0, 1.0),
+            along: 0.0,
+        }
     }
 }
 
@@ -2509,7 +2619,8 @@ impl<'a> Sweep<'a> {
 /// one by one; its paint thins and runs dry the further it goes; it lifts once, at the end; and the bristles' marks
 /// run unbroken through the joins. Sample the path finer where it turns and coarser where it runs straight: a join
 /// is where two pieces overlap a little (each runs on 0.06 of its width past either end), and a piece is straight.
-/// The strokes depend only on the path and the sweep, never on the canvas, so a sweep paints the same anywhere.
+/// The pieces depend only on the path and the sweep. With `tooth` or `wet`, the paint they lay also depends on
+/// the surface they touch.
 pub fn sweep_path(path: &[[f32; 2]], s: &Sweep) -> Vec<Stroke> {
     let (total, laid) = pieces(path);
     let laid: Vec<Piece> = laid.collect();
@@ -2541,9 +2652,12 @@ pub fn sweep_path(path: &[[f32; 2]], s: &Sweep) -> Vec<Stroke> {
                 bend: s.bend,
                 col: s.col,
                 alt: s.alt,
+                alt_share: s.alt_share,
                 opacity: s.opacity,
                 pickup: s.pickup,
+                wet: s.wet,
                 load: s.load,
+                tooth: s.tooth,
                 part: Some((s.ident, j == 0 && s.span.0 <= 0.0, j == last && s.span.1 >= 1.0)),
                 span: (s0 + k * (walked / total), s0 + k * ((walked + l) / total)),
             }
@@ -2597,6 +2711,9 @@ fn sweep(
                     bend: 0.0,
                     col,
                     alt,
+                    alt_share: ALT_SHARE,
+                    tooth: 0.0,
+                    wet: 0.0,
                     opacity: opacity * state,
                     pickup,
                     load,
@@ -3580,6 +3697,9 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
                                 bend: 0.0,
                                 col: c,
                                 alt: c,
+                                alt_share: ALT_SHARE,
+                                tooth: 0.0,
+                                wet: 0.0,
                                 opacity: 0.98,
                                 pickup: 0.0,
                                 load: 1.3,
@@ -3620,6 +3740,9 @@ fn plan_frame_observed(film: &Film, t: f64, seed: u32, record: bool, mut observe
                             bend: (hf(id, 3) - 0.5) * 0.4,
                             col: c,
                             alt,
+                            alt_share: ALT_SHARE,
+                            tooth: 0.0,
+                            wet: 0.0,
                             opacity: 0.97,
                             pickup: 0.06,
                             load: 1.25,
@@ -5201,6 +5324,9 @@ mod tests {
                     bend: 0.0,
                     col: [0.25, 0.35, 0.75],
                     alt: [0.3, 0.4, 0.8],
+                    alt_share: ALT_SHARE,
+                    tooth: 0.0,
+                    wet: 0.0,
                     opacity: 0.97,
                     pickup: 0.0,
                     load: 1.0,
@@ -5857,6 +5983,9 @@ mod tests {
             bend: 0.0,
             col: [0.84, 0.33, 0.18],
             alt: [0.94, 0.66, 0.23],
+            alt_share: ALT_SHARE,
+            tooth: 0.0,
+            wet: 0.0,
             opacity: 1.0,
             pickup: 1.0,
             load: 1.0,
@@ -5948,6 +6077,251 @@ mod tests {
     }
 
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];
+
+    #[test]
+    fn a_bigger_body_stands_the_same_strokes_up_further() {
+        let _style = styled(Style::DEFAULT);
+        let grey = [0.45; 3];
+        let paint = |body| {
+            let mut p = Painting::with_size(200, 88, grey);
+            p.body = body;
+            p.weave = 0.0;
+            for (tool, y) in [(Tool::Flat, 24.0), (Tool::Knife, 64.0)] {
+                let sweep = Sweep::new(tool, Width::Even(28.0), grey, 17);
+                for s in sweep_path(&[[6.0, y], [194.0, y]], &sweep) {
+                    p.stroke(&s, None);
+                }
+            }
+            p
+        };
+        let deviation = |p: &Painting| {
+            let lit = p.lit();
+            let painted = lit.as_chunks::<3>().0.iter().zip(&p.thick).filter(|(_, h)| **h > 0.0);
+            let luminance: Vec<_> = painted.map(|(rgb, _)| lum3(rgb.map(f32::from))).collect();
+            let n = luminance.len() as f32;
+            let mean = luminance.iter().sum::<f32>() / n;
+            (luminance.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n).sqrt()
+        };
+        let (thin, mut impasto) = (paint(0.4), paint(1.0));
+        assert!(impasto.thick.iter().sum::<f32>() > thin.thick.iter().sum::<f32>());
+        let strong = deviation(&impasto);
+        assert!(strong > deviation(&thin));
+        // Light exactly the same relief again to check the effect of body on the light itself.
+        impasto.body = 0.4;
+        assert!(strong > deviation(&impasto));
+    }
+
+    #[test]
+    fn alt_share_spreads_the_second_colour_over_more_bristles() {
+        let _style = styled(Style::DEFAULT);
+        let (blue, orange) = ([0.08, 0.22, 0.82], [0.95, 0.46, 0.08]);
+        let orange_pixels = |alt_share| {
+            let mut p = Painting::with_size(300, 128, blue);
+            let sweep = Sweep { alt: orange, alt_share, ..Sweep::new(Tool::Flat, Width::Even(104.0), blue, 0x51A7) };
+            for s in sweep_path(&[[4.0, 64.0], [296.0, 64.0]], &sweep) {
+                p.stroke(&s, None);
+            }
+            let distance = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>();
+            p.col.iter().filter(|&&c| distance(c, orange) < distance(c, blue)).count()
+        };
+        let [none, streaked, loaded] = [0.0, 0.22, 0.6].map(orange_pixels);
+        assert_eq!(none, 0);
+        assert!(none < streaked && streaked < loaded, "orange pixels at each share: {none}, {streaked}, {loaded}");
+    }
+
+    #[test]
+    fn a_dry_brush_catches_the_ridges_and_skips_the_hollows() {
+        let _style = styled(Style::DEFAULT);
+        let (w, h) = (256, 112);
+        let mut skim = Painting::with_size(w, h, CREAM);
+        let mut full = Painting::with_size(w, h, CREAM);
+        for x in (16..w).step_by(32) {
+            let band = Sweep { load: 2.0, ..Sweep::new(Tool::Flat, Width::Even(28.0), [0.24, 0.32, 0.56], x as u32) };
+            for s in sweep_path(&[[x as f32, 0.0], [x as f32, h as f32]], &band) {
+                skim.stroke(&s, None);
+                full.stroke(&s, None);
+            }
+        }
+        // Sort the horizontal stroke's middle by the paint height before it crosses the ridges.
+        let mut middle: Vec<_> = (48..64).flat_map(|y| (56..200).map(move |x| y * w + x)).collect();
+        middle.sort_unstable_by(|&i, &j| skim.thick[i].total_cmp(&skim.thick[j]));
+        let third = middle.len() / 3;
+        let tooth = (skim.thick[middle[third / 2]] + skim.thick[middle[middle.len() - 1 - third / 2]]) * 0.5;
+        for (p, tooth) in [(&mut skim, tooth), (&mut full, 0.0)] {
+            p.keep_coverage();
+            let drag = Sweep { tooth, load: 0.3, opacity: 0.75, ..Sweep::new(Tool::Flat, Width::Even(32.0), [0.92, 0.76, 0.44], 11) };
+            for s in sweep_path(&[[4.0, 56.0], [252.0, 56.0]], &drag) {
+                p.stroke(&s, None);
+            }
+        }
+        let thirds = |p: &Painting| {
+            let cv = p.coverage().unwrap();
+            let mean = |pixels: &[usize]| pixels.iter().map(|&i| cv[i]).sum::<f32>() / pixels.len() as f32;
+            (mean(&middle[..third]), mean(&middle[middle.len() - third..]))
+        };
+        let (low, high) = thirds(&skim);
+        assert!(high > low + 0.25, "at tooth {tooth}, coverage in the hollows {low}, on the ridges {high}");
+        let (low, high) = thirds(&full);
+        assert!(low > 0.65 && (high - low).abs() < 0.05, "at tooth 0, coverage in the hollows {low}, on the ridges {high}");
+    }
+
+    #[test]
+    fn a_dry_brush_over_bare_canvas_follows_the_weave() {
+        let _style = styled(Style::DEFAULT);
+        let (w, h) = (256, 92);
+        let origin = [17, 29];
+        let measure = |weave, tooth| {
+            let mut p = Painting::with_size(w, h, CREAM).with_origin(origin);
+            p.weave = weave;
+            p.keep_coverage();
+            let drag = Sweep { tooth, ..Sweep::new(Tool::Flat, Width::Even(44.0), [0.56, 0.36, 0.24], 11) };
+            for s in sweep_path(&[[4.0, 46.0], [252.0, 46.0]], &drag) {
+                p.stroke(&s, None);
+            }
+            let cv = p.coverage().unwrap();
+            let mut samples = Vec::new();
+            for y in 32..60 {
+                for x in 56..200 {
+                    let (xf, yf) = ((x + origin[0]) as f32, (y + origin[1]) as f32);
+                    let g = 0.5 + 0.5 * (xf * 1.55).sin() * (yf * 1.55).sin();
+                    samples.push((g, cv[y * w + x]));
+                }
+            }
+            let n = samples.len() as f32;
+            let mean_g = samples.iter().map(|s| s.0).sum::<f32>() / n;
+            let mean_a = samples.iter().map(|s| s.1).sum::<f32>() / n;
+            let (mut gg, mut aa, mut ga) = (0.0, 0.0, 0.0);
+            for (g, a) in samples {
+                gg += (g - mean_g).powi(2);
+                aa += (a - mean_a).powi(2);
+                ga += (g - mean_g) * (a - mean_a);
+            }
+            (mean_a, ga / (gg * aa).sqrt())
+        };
+        let (low, woven) = measure(WEAVE, 0.09);
+        let (_, smooth) = measure(0.0, 0.09);
+        let (high, _) = measure(WEAVE, 0.18);
+        assert!(woven > 0.75 && smooth.abs() < 0.05, "coverage correlation with threads {woven}, without {smooth}");
+        assert!(high < low, "mean coverage at low tooth {low}, high tooth {high}");
+    }
+
+    fn blue_band_and_yellow_stroke() -> (Painting, Stroke) {
+        let mut p = Painting::with_size(192, 120, CREAM);
+        p.keep_coverage();
+        p.keep_wet();
+        let blue = Sweep::new(Tool::Flat, Width::Even(44.0), [0.20, 0.40, 0.82], 19);
+        for s in sweep_path(&[[96.0, -6.0], [96.0, 126.0]], &blue) {
+            p.stroke(&s, None);
+        }
+        let yellow = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(22.0), [0.98, 0.78, 0.04], 23) };
+        (p, sweep_path(&[[6.0, 60.0], [186.0, 60.0]], &yellow)[0])
+    }
+
+    #[test]
+    fn wet_into_wet_mixes_as_pigment_where_the_paint_is_open() {
+        let _style = styled(Style::DEFAULT);
+        let (mut into, yellow) = blue_band_and_yellow_stroke();
+        let (mut over, _) = blue_band_and_yellow_stroke();
+        let open = into.open_paint().unwrap().to_vec();
+        assert_eq!(into.coverage(), into.open_paint());
+        let w = into.size()[0];
+        let green = |[r, g, b]: [f32; 3]| g - r.max(b);
+        let blue_green = green(into.col[60 * w + 96]);
+        into.stroke(&yellow, None);
+        over.stroke(&Stroke { wet: 0.0, ..yellow }, None);
+        // Even the greenest RGB average of this yellow and blue has less than 0.05 green excess.
+        for y in 54..66 {
+            for x in 86..106 {
+                let i = y * w + x;
+                let mixed = green(into.col[i]);
+                assert!(mixed > 0.1 && mixed > blue_green && mixed > green(over.col[i]), "green excess at ({x}, {y}): {mixed}");
+            }
+        }
+        let mut on_ground = 0;
+        for (i, &before) in open.iter().enumerate() {
+            if before == 0.0 {
+                assert_eq!(into.col[i], over.col[i], "wet paint changed the stroke on bare ground at pixel {i}");
+                on_ground += usize::from(into.col[i] != CREAM);
+            }
+        }
+        assert!(on_ground > 1000);
+        assert_eq!(into.coverage(), into.open_paint());
+    }
+
+    #[test]
+    fn dried_paint_is_painted_over_not_into() {
+        let _style = styled(Style::DEFAULT);
+        let (mut dried, yellow) = blue_band_and_yellow_stroke();
+        let (mut over, _) = blue_band_and_yellow_stroke();
+        assert!(dried.open_paint().unwrap().iter().any(|&a| a > 0.9));
+        dried.dry();
+        assert!(dried.open_paint().unwrap().iter().all(|&a| a == 0.0));
+        dried.stroke(&yellow, None);
+        over.stroke(&Stroke { wet: 0.0, ..yellow }, None);
+        assert!(dried.col == over.col, "a wet brush mixed into paint that had set");
+        assert!(dried.open_paint().unwrap()[60 * dried.size()[0] + 96] > 0.9);
+    }
+
+    #[test]
+    #[should_panic(expected = "keep_wet")]
+    fn a_wet_stroke_without_keep_wet_is_refused() {
+        let mut p = Painting::with_size(96, 48, CREAM);
+        let sweep = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(18.0), [0.5; 3], 1) };
+        for s in sweep_path(&[[4.0, 24.0], [92.0, 24.0]], &sweep) {
+            p.stroke(&s, None);
+        }
+    }
+
+    #[test]
+    fn the_gpu_recorder_refuses_strokes_it_cannot_lay_without_panicking() {
+        let _style = styled(Style::DEFAULT);
+        let mut p = Painting::with_size(96, 48, CREAM);
+        p.dynamics.thickness = 1.2;
+        p.rec = Some(Box::new(gpu::Recorder::new(p.col.clone())));
+        let sweep = Sweep::new(Tool::Flat, Width::Even(18.0), [0.5; 3], 1);
+        let ordinary = sweep_path(&[[4.0, 24.0], [92.0, 24.0]], &sweep)[0];
+        let reason = "a stroke uses wet, tooth or alt_share, which the GPU does not lay yet: paint this canvas on the CPU";
+        let before = p.recorded_strokes();
+        for s in [Stroke { tooth: 0.3, ..ordinary }, Stroke { wet: 0.6, ..ordinary }, Stroke { alt_share: 0.5, ..ordinary }] {
+            p.stroke(&s, None);
+            assert_eq!(p.recorded_strokes(), before);
+            assert_eq!(p.rec.as_ref().unwrap().refused.as_deref(), Some(reason));
+        }
+        p.stroke(&ordinary, None);
+        assert_eq!(p.recorded_strokes(), Some(1));
+        let rec = p.rec.as_ref().unwrap();
+        assert_eq!(rec.refused.as_deref(), Some(reason));
+        #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+        assert_eq!(pollster::block_on(gpu::render_async(rec)).unwrap_err(), reason);
+    }
+
+    #[test]
+    fn the_new_fields_at_their_defaults_lay_the_same_paint() {
+        let _style = styled(Style::DEFAULT);
+        let mut plain = Painting::with_size(192, 96, CREAM);
+        let mut kept = Painting::with_size(192, 96, CREAM);
+        assert!(plain.open_paint().is_none());
+        kept.body = 0.4;
+        kept.keep_wet();
+        let path = [[6.0, 18.0], [68.0, 62.0], [124.0, 36.0], [186.0, 78.0]];
+        for (tool, col, id) in [(Tool::Flat, [0.16, 0.34, 0.62], 11), (Tool::Filbert, [0.82, 0.38, 0.15], 23)] {
+            let sweep = Sweep::new(tool, Width::Even(16.0 + id as f32), col, id);
+            assert_eq!((sweep.alt_share, sweep.tooth, sweep.wet), (0.22, 0.0, 0.0));
+            for s in sweep_path(&path, &sweep) {
+                plain.stroke(&s, None);
+            }
+            for s in sweep_path(&path, &Sweep { alt_share: ALT_SHARE, tooth: 0.0, wet: 0.0, ..sweep }) {
+                kept.stroke(&s, None);
+            }
+        }
+        assert!(kept.open_paint().unwrap().iter().any(|&a| a > 0.0));
+        assert!(bytemuck::cast_slice::<_, u8>(&plain.col) == bytemuck::cast_slice::<_, u8>(&kept.col));
+        assert!(bytemuck::cast_slice::<_, u8>(&plain.thick) == bytemuck::cast_slice::<_, u8>(&kept.thick));
+        plain.dry();
+        assert!(plain.open_paint().is_none());
+        plain.keep_wet();
+        assert!(plain.open_paint().unwrap().iter().all(|&a| a == 0.0));
+    }
 
     #[test]
     fn a_canvas_of_any_size_paints_what_the_films_canvas_paints_there() {
@@ -6134,7 +6508,7 @@ mod tests {
     fn bits(s: &Stroke) -> Vec<u32> {
         let mut v = vec![s.tool as u32, s.along.to_bits(), s.angle.to_bits(), s.len.to_bits(), s.width.to_bits(), s.bend.to_bits()];
         v.extend(s.c.iter().chain(&s.col).chain(&s.alt).chain(s.picked.iter().flatten()).map(|f| f.to_bits()));
-        v.extend([s.opacity, s.pickup, s.load, s.span.0, s.span.1].map(f32::to_bits));
+        v.extend([s.alt_share, s.opacity, s.pickup, s.wet, s.load, s.tooth, s.span.0, s.span.1].map(f32::to_bits));
         let (id, lands, lifts) = s.part.unwrap_or_default();
         v.extend([id, lands as u32, lifts as u32, s.picked.is_some() as u32]);
         v

@@ -6,6 +6,10 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
+- New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
+  pigment. `Painting::keep_wet()` tracks which paint is open, and `dry()` sets it. `tooth` lets dry brush and
+  scumble catch ridges and canvas threads. `alt_share` sets how many bristles carry the second colour.
+  `Painting::body` sets how far paint stands up and how strongly its relief is lit, with the same default of 0.4.
 - `brushwork-kit::marks`: dependency-free, renderer-neutral plans for lightweight bristle strokes, progressive
   dabs, curved dab/flick stamps and rimmed spatter. Callers provide paths, packed RGB colours and light/dark mixing
   targets; no product palettes, events, timing, animation physics or renderer dependencies are included.

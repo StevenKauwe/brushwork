@@ -124,7 +124,12 @@ scene painters work from is made if one of them paints on it.
 
 The light is the painting's own: `p.varnish` (1.2 unless set) is how much richer paint looks lit than its own colour,
 and `p.weave` (0.02) how much the canvas weave shows; `p.varnish = 1.0` lights paint in its own colour, `p.weave = 0.0`
-lights no weave.
+lights no weave. `p.body` controls both how far the paint stands up and how strongly its relief is lit. The default
+of 0.4 gives thin paint that just shows the brushwork. Set it to 1 for heavy impasto.
+
+Call `p.keep_wet()` to start a wet painting session on the CPU. It counts the paint already there as set. Each
+stroke opens the pixels it covers, and `p.open_paint()` gives the open fraction at each pixel. Call `p.dry()` to
+set the whole painting before the next stroke.
 
 ### One sweep along a path
 
@@ -161,8 +166,17 @@ let rgba = p.layer_rgba().unwrap();
 
 A nib whose pressure comes and goes is `Width::By(&|i, dir| nib.mark(dir) * press[i])`. The strokes depend only on the
 path and the sweep, never on the canvas, so the same sweep paints the same anywhere (moved by whole pixels, it lays the
-same paint, moved). A stroke laid as several paths gives each its stretch of the whole (`span`, and `along`), so it
-lands once and lifts once.
+same paint, moved), unless it uses `tooth` or `wet`, which answer the paint already there. A stroke laid as several
+paths gives each its stretch of the whole (`span`, and `along`), so it lands once and lifts once.
+
+`Stroke` and `Sweep` take the same three controls. Use the CPU to paint with any of them away from its default.
+
+- `alt_share` is the share of bristles carrying `alt`. Its default, `ALT_SHARE` (0.22), gives faint streaks.
+  About 0.5 loads the brush with two unmixed colours.
+- `tooth` is how high a dry brush skims, in units of paint thickness. At 0 it touches everything. Raise it for a
+  scumble that catches raised paint and canvas threads and lets the colour in the hollows show through.
+- `wet` is how much open paint the brush works into its own colour at each pixel, mixed as pigment. It ranges
+  from 0 (the default) to 1 and needs `keep_wet()` when above 0.
 
 ## Saying what a shape is, and the light it is in
 
