@@ -3,7 +3,8 @@
 The critical techniques, one or two lines each: the rule, the Brushwork values that realise it, and its evidence.
 Each line is marked **(measured: …)** when it is our own finding on this engine, or **(source: …)** when it comes
 from literature that was read for it. "Profile" lines quote a handling profile's own sources and were not rechecked
-here. The method (tools, the loop, the report) is in [paintings-as-code.md](paintings-as-code.md).
+here. The method (tools, the loop, the report) is in [paintings-as-code.md](paintings-as-code.md); what the engine
+cannot do yet, with workarounds, is in [limits.md](limits.md).
 
 `brushwork-program lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]` lays a program as `render`
 does and warns where it breaks a rule below. Its warnings are advice: each names a fix and what that fix risks, and

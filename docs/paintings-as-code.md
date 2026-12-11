@@ -14,8 +14,12 @@ The two tools:
 cargo build --locked --release -p brushwork-program -p impression
 P=target/release/brushwork-program; I=target/release/impression
 $P render docs/paintings/<slug>/program.json r01.png      # prints strokes, render_ms, size, sha256
-$I compare docs/paintings/<slug>/reference.jpg r01.png --view-deg <profile view_deg> --json r01.json --diag r01-diag.png
+$I compare docs/paintings/<slug>/reference.jpg r01.png --profile docs/handling/<painter>.json --json r01.json --diag r01-diag.png
+$P lint docs/paintings/<slug>/program.json --focus <region>   # advice: where the program breaks a principle
+$P figure program.json --drawn drawn.json --sheet s.png --under r01.png   # a head: the drawing check
 ```
+
+A first study, step by step: [quick-start.md](quick-start.md). What the engine can't do yet: [limits.md](limits.md).
 
 `render` also takes `--passes <dir>` (the canvas after each pass) and `--reveal <dir> --frames N` (the painting being
 painted). `impression` compares at a viewing distance: colour as the eye mixes it from there, the value pattern, and
@@ -135,6 +139,14 @@ painted L* beside its planned value.
 - A `fill` keeps a cell only if the cell's centre is inside its region, and its cells jitter. Run a region past the
   canvas edge where the paint should reach it. For a lay-in that covers, use `spacing` about 0.45 x `width` and a
   load about 0.6, or two coats with different seeds.
+- **Paint stays open until a `dry` pass.** Everything laid earlier in the same pass (and in earlier passes since the
+  last `dry: true`) is open, so a later item with `wet` mixes into it: a light laid wet over the item before it in the
+  same pass turns to mud. Put a base or toning layer in its own pass and start the next with `dry: true`.
+- **A fraction of a part of a strong dark moves a pale mixture a long way.** Kubelka-Munk is not RGB: 0.1 part of
+  bone black in 3 white to 1 yellow ochre takes it from L* 76 to 50, and 0.6 viridian with 0.8 vermilion in 20 white turns a pink
+  green. Start darks and complements at 0.1-0.3 parts and check each mixture's hex before painting.
+- **Small dabs**: a short flat or filbert dab prints a rounded square ([limits.md](limits.md), C11c); use a `round`
+  (with `softness`) for small soft touches.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it ([principles.md § Edges](principles.md#edges)).
   Wet touches also spread wider than their width (the melt), so a small wet mark swells a little: check small marks
   at 1:1.
@@ -227,18 +239,32 @@ painted L* beside its planned value.
 ## 2 · The loop
 
 ```
-plan → write the program → render → impression → look → one revision → repeat
+plan → write the program → render → impression → lint (+ figure --drawn for a head) → look → one revision → repeat
 ```
+
+New here? [quick-start.md](quick-start.md) walks once through this loop on a small study.
 
 - **One aim per revision** (it may take several edits), aimed at the weakest component or the worst cells in the
   report, in this order of priority: value structure, then colour, then handling. A painting whose values are wrong is not rescued by
   brushwork. Never trade handling away for colour: fix colour with the colour of strokes, not by making them
   smaller, softer or more numerous.
+- **Lint is advice.** `brushwork-program lint` (with `--focus` on the centre of interest) warns where the program
+  breaks a rule in [principles.md](principles.md). Its suggested fixes are not a recipe: judge each against your plan
+  and at 1:1, and decline the ones that don't fit (a light sky the plan keeps thin is not an inverted thickness).
 - **Look as well as measure.** Open the diagnostics image (reference | painting | heat map) every revision and the full
   painting every few. The metric points at where; you decide what. Look at 1:1 and at the score's working size
   (768 px wide, 0.64× for a 1200 px canvas), his beside yours: spots, rows and greyed hues that 1:1 hides show there.
+- **Check the drawing.** For a head, `brushwork-program figure --drawn points.json --sheet ... --under painting.png`
+  measures how far your painting's features sit from the construction (see *Construct a head* above). No other check
+  sees drawing; do it at the first render and after any revision that moves a feature.
+- **Better is judged by eye.** Look at 1:1 before calling a revision better. Record it with any component that
+  fell first, before the ones that rose.
 - **Keep the better version.** Copy the program before a risky change (`program.r07.json`); if the change made the
   thing it was aimed at worse, go back.
+- **Split a disappointing combination.** When a revision that changed several things together disappoints, try each
+  change alone on the same crops before keeping or dropping any of them: one part may be good and another bad.
+- **Check the engine's limits first.** If a look will not come, see [limits.md](limits.md) before spending revisions
+  on it.
 - **Record each revision** in the decision record: intent, evidence (component scores and the cells), keep or revert.
 - **Stop** at the stroke and time budget the profile or the brief gives, or when three revisions in a row move no
   component by more than 0.005 and the look agrees.

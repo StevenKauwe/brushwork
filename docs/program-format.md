@@ -2,6 +2,10 @@
 
 A program describes a canvas and an ordered series of passes. The CPU renderer expands each pass into whole brushstrokes, lays their pieces in order and lights the paint. Coordinates and lengths are in canvas pixels. The origin is the top left, x increases to the right and y increases down. Angles are in degrees, measured from positive x.
 
+For a first program you need the document and canvas, colours, brushes and regions, the explicit stroke, and the fill
+and scatter tables; the formulas under them and [Figures](#figures) (heads) can wait. A worked example is in
+[quick-start.md](quick-start.md).
+
 ## Document and canvas
 
 | Field | Type and meaning | Default or limit |
@@ -42,7 +46,7 @@ All fields in a named brush are optional. A stroke or generator may name one wit
 | `load` | Amount of paint carried: its thickness. With `ridges` 1 the brush's relief scales with its width, × clamp(width / 40, 0.3, 1.5); level paint (`ridges` 0) stands 0.56 × load whatever the width | 1, from 0 to 4 |
 | `opacity` | Opacity of the deposited paint | 1, from 0 to 1 |
 | `pickup` | Strength of the carried pigment in the stroke | 0, from 0 to 2 |
-| `wet` | Fraction of open paint worked into the brush's paint | 0, from 0 to 1 |
+| `wet` | Fraction of open paint worked into the brush's paint. Paint stays open until the next pass with `dry`: everything laid earlier in the same pass, and in earlier passes since the last `dry`, is open | 0, from 0 to 1 |
 | `tooth` | Height at which a dry brush skims the relief | 0, from 0 to 2 |
 | `alt_share` | Fraction of bristles carrying the alternate colour | 0.22 (`ALT_SHARE`), from 0 to 1 |
 | `bend` | Curvature within each piece | 0, from −2 to 2. Scatter can sample a range |
