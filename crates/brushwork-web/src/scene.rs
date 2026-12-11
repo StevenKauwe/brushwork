@@ -5,12 +5,13 @@ use brushwork_kit::{Col, ell_pts, rgb};
 use brushwork_paint::{Film, Lighting, Rec, Role, Shot, wash};
 use brushwork_program::{Brush, Brushstroke, StrokeWidth};
 
+/// In drawing order. A stroke or glint's second field keeps it inside the shape under its first point when true.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
     Shape(Shape),
-    Stroke(Brushstroke),
+    Stroke(Brushstroke, bool),
     /// A stroke of light (drawn with Glow on): laid in its own colour, not lit.
-    Glint(Brushstroke),
+    Glint(Brushstroke, bool),
 }
 
 /// One flat shape laid down on the page, in canvas pixels (the painted region's own coordinates).
@@ -60,16 +61,104 @@ pub const FROM: [(&str, [f64; 2]); 8] = [
     ("left", [-1.0, 0.0]),
 ];
 
+/// What fills the shadows, the ambient light: the light's own, or a hue the painter chooses, at the light's own
+/// value (the shadows change temperature, not depth). None of the hues clips at any preset's value.
+pub const SHADES: [(&str, Option<[f64; 3]>); 6] = [
+    ("the light's own", None),
+    ("blue sky", Some([120.0, 150.0, 210.0])),
+    ("violet", Some([104.0, 80.0, 150.0])),
+    ("warm bounce", Some([200.0, 140.0, 90.0])),
+    ("green", Some([100.0, 140.0, 90.0])),
+    ("grey", Some([128.0, 128.0, 128.0])),
+];
+
 /// The light the shapes are painted in: one of `LIGHTS`, from one of `FROM` (a glowing shape, if there is one, is
-/// the key light instead, from where it is).
+/// the key light instead, from where it is), with ambient hue indexed by `shade` in `SHADES` (0 for the light's own).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Light {
     pub preset: usize,
     pub from: usize,
+    pub shade: usize,
+}
+
+/// The page's key and ambient light, with the last glowing shape supplying the key when one is drawn.
+pub fn lighting(light: Light, glow: Option<(Col, [f64; 2])>) -> Lighting {
+    let (_, preset) = LIGHTS[light.preset % LIGHTS.len()];
+    let mut lighting = match glow {
+        Some((col, centre)) => Lighting { key: col, ..preset.at(centre) },
+        None => preset.from_dir(FROM[light.from % FROM.len()].1),
+    };
+    if let Some(hue) = SHADES[light.shade % SHADES.len()].1 {
+        let lum = |[r, g, b]: Col| 0.3 * r + 0.59 * g + 0.11 * b;
+        let k = lum(lighting.ambient) / lum(hue);
+        lighting.ambient = hue.map(|v| (v * k).clamp(0.0, 255.0));
+    }
+    lighting
 }
 
 /// The palette the page offers.
 pub const PALETTE: [u32; 10] = [0x1B2A5A, 0x3E6E9E, 0xE8B866, 0xD9663A, 0xB5652F, 0x6E8B3D, 0x2F4A2A, 0x6B4A3A, 0xF2EEDC, 0x1D1A1F];
+
+/// Even-odd containment in a page outline, in canvas pixels.
+pub fn contains(pts: &[[f64; 2]], [x, y]: [f64; 2]) -> bool {
+    let mut inside = false;
+    for (a, b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
+        if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+impl Shape {
+    pub(super) fn has_colour_at(&self, q: [f64; 2]) -> bool {
+        self.kind != Kind::Shadow && contains(&self.pts, q)
+    }
+}
+
+/// The topmost shape that can supply pigment, light or a clip at this point.
+pub(super) fn shape_at(marks: &[Mark], q: [f64; 2]) -> Option<&Shape> {
+    marks.iter().rev().find_map(|mark| match mark {
+        Mark::Shape(shape) if shape.has_colour_at(q) => Some(shape),
+        _ => None,
+    })
+}
+
+/// The topmost drawn pigment at a point. A stroke takes the light of the shape it lies on, so picking a painted
+/// pixel would light its colour twice.
+pub fn colour_at(marks: &[Mark], q: [f64; 2]) -> Option<Col> {
+    for (i, mark) in marks.iter().enumerate().rev() {
+        match mark {
+            Mark::Shape(shape) if shape.has_colour_at(q) => return Some(shape.col),
+            Mark::Stroke(s, inside) | Mark::Glint(s, inside) => {
+                let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
+                let hit = s.path.array_windows().any(|[a, b]| {
+                    let [ax, ay] = a.map(f64::from);
+                    let [bx, by] = b.map(f64::from);
+                    let (dx, dy) = (bx - ax, by - ay);
+                    let len2 = dx * dx + dy * dy;
+                    let t = if len2 > 0.0 { (((q[0] - ax) * dx + (q[1] - ay) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                    (q[0] - (ax + t * dx)).hypot(q[1] - (ay + t * dy)) <= f64::from(width) / 2.0
+                });
+                if hit && (!inside || shape_at(&marks[..i], s.path[0].map(f64::from)).is_none_or(|shape| contains(&shape.pts, q))) {
+                    return Some(s.color.map(|c| f64::from(c * 255.0)));
+                }
+            }
+            Mark::Shape(_) => {}
+        }
+    }
+    None
+}
+
+/// One step lighter, a tenth of the way to white (the page's Lighter).
+pub fn lighter(c: Col) -> Col {
+    c.map(|v| v + (255.0 - v) * 0.1)
+}
+
+/// One step darker, a tenth of the way to black (the page's Darker).
+pub fn darker(c: Col) -> Col {
+    c.map(|v| v * 0.9)
+}
 
 /// One drag with the page's filbert, in the program format's canvas pixels and 8-bit sRGB colour. Its second bristle
 /// colour is the same a little deeper, so the stroke shows its bristles as a loaded brush does (with one colour it
@@ -90,6 +179,7 @@ pub fn stroke(col: Col, width: f64, seed: u32, path: Vec<[f64; 2]>) -> Brushstro
 
 /// Page marks for postMessage: `r g b flags id n x0 y0 ...` for a shape. With flag bit 4 set,
 /// `seed_hi seed_lo width` take the place of `id` for a stroke. Both seed halves are exact in f32.
+/// Stroke flags are 16, plus 8 for a glint and 32 to keep either inside its starting shape.
 pub fn encode(marks: &[Mark]) -> Vec<f32> {
     let mut v = vec![];
     for mark in marks {
@@ -105,10 +195,10 @@ pub fn encode(marks: &[Mark]) -> Vec<f32> {
                 v.extend([s.id as f32, s.pts.len() as f32]);
                 v.extend(s.pts.iter().flatten().map(|&x| x as f32));
             }
-            Mark::Stroke(s) | Mark::Glint(s) => {
+            Mark::Stroke(s, inside) | Mark::Glint(s, inside) => {
                 let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
                 v.extend(s.color.map(|c| (c * 255.0).round()));
-                let flags = if matches!(mark, Mark::Glint(_)) { 16 + 8 } else { 16 };
+                let flags = 16 | (u8::from(matches!(mark, Mark::Glint(..))) << 3) | (u8::from(*inside) << 5);
                 v.extend([flags as f32, (s.seed >> 16) as f32, (s.seed & 0xffff) as f32, width, s.path.len() as f32]);
                 v.extend(s.path.as_flattened());
             }
@@ -139,7 +229,8 @@ pub fn decode(mut v: &[f32]) -> Vec<Mark> {
         if is_stroke {
             let seed = (fields[4] as u32) << 16 | fields[5] as u32;
             let stroke = stroke(col, f64::from(fields[6]), seed, pts);
-            out.push(if kind == Kind::Glow { Mark::Glint(stroke) } else { Mark::Stroke(stroke) });
+            let inside = flags & 32 != 0;
+            out.push(if kind == Kind::Glow { Mark::Glint(stroke, inside) } else { Mark::Stroke(stroke, inside) });
         } else {
             out.push(Mark::Shape(Shape { col, subject: flags & 1 != 0, outline: flags & 2 != 0, kind, id: fields[4] as u32, pts }));
         }
@@ -150,7 +241,7 @@ pub fn decode(mut v: &[f32]) -> Vec<Mark> {
 
 thread_local! {
     static SCENE: std::cell::RefCell<Vec<Shape>> = const { std::cell::RefCell::new(Vec::new()) };
-    static LIGHT: std::cell::Cell<Light> = const { std::cell::Cell::new(Light { preset: 0, from: 0 }) };
+    static LIGHT: std::cell::Cell<Light> = const { std::cell::Cell::new(Light { preset: 0, from: 0, shade: 0 }) };
     static SCALE: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
 }
 
@@ -164,18 +255,13 @@ fn shot(r: &mut Rec, _t: f64, _lt: f64) {
     SCENE.with(|s| {
         let shapes: Vec<_> = s.borrow().iter().map(|s| Shape { pts: s.pts.iter().map(|q| [q[0] * k, q[1] * k]).collect(), ..s.clone() }).collect();
         let light = LIGHT.with(|l| l.get());
-        let (_, preset) = LIGHTS[light.preset % LIGHTS.len()];
-        // the key light: the last glowing shape, else the chosen light from the chosen side
-        let lighting = match shapes.iter().rev().find(|s| s.kind == Kind::Glow) {
-            Some(g) => Lighting { key: g.col, ..preset.at(centre(&g.pts)) },
-            None => preset.from_dir(FROM[light.from % FROM.len()].1),
-        };
+        let glow = shapes.iter().rev().find(|s| s.kind == Kind::Glow).map(|g| (g.col, centre(&g.pts)));
         // The drawing is seen through the film's camera: the world is the drawing k times larger (a film's 1920 px
         // across), and the camera at zoom 1/k shows it at the page's size, in the same top-left region. Every brush,
         // outline and size threshold is chosen for a film frame, then seen at the page's size. (Painted in page
         // pixels, every mark was k times too coarse: 1.875 at 1024 wide, 2.5 on a phone.)
         r.cam_begin(960.0 * k, 540.0 * k, 1.0 / k, 0.0);
-        r.light(lighting);
+        r.light(lighting(light, glow));
         for shape in &shapes {
             r.boil(if shape.subject { format!("subject{}", shape.id) } else { format!("ground{}", shape.id) });
             let po = if shape.outline { wash(shape.col) } else { wash(shape.col).no_ink() };
@@ -198,7 +284,7 @@ pub fn film(marks: &[Mark], light: Light, w: f64) -> Film {
             .iter()
             .filter_map(|m| match m {
                 Mark::Shape(shape) => Some(shape.clone()),
-                Mark::Stroke(_) | Mark::Glint(_) => None,
+                Mark::Stroke(..) | Mark::Glint(..) => None,
             })
             .collect();
     });
@@ -212,6 +298,14 @@ pub const LINEN: u32 = 0xd8cfc0;
 
 /// The style the page paints with: shapes marked as subjects are the cast.
 pub const STYLE: brushwork::Style = brushwork::Style { cast: &["subject"], ground: Some(rgb(LINEN)), ..brushwork::Style::DEFAULT };
+
+/// The sizes of the brushes the shapes are painted with, as `Style::stroke_scale` (the page's strokes keep their own width).
+pub const BRUSHES: [(&str, f32); 5] = [("finer", 0.7), ("fine", 0.85), ("normal", 1.0), ("broad", 1.2), ("broader", 1.4)];
+
+/// The page's style with the shapes' brushes scaled by `brushes` (one of `BRUSHES`; 1 is `STYLE` itself).
+pub fn style(brushes: f32) -> brushwork::Style {
+    brushwork::Style { stroke_scale: brushes, ..STYLE }
+}
 
 /// The scene that loads with the page, laid out for a canvas `w` x `h` (designed at 1024 x 576): an owl on a branch
 /// at dusk, under a big moon.
@@ -256,6 +350,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_light_s_own_shadows_are_the_presets() {
+        let col = rgb(0xf2eedc);
+        let centre = [312.0, 164.0];
+        for (preset, &(_, old)) in LIGHTS.iter().enumerate() {
+            for (from, &(_, dir)) in FROM.iter().enumerate() {
+                let light = Light { preset, from, shade: 0 };
+                assert_eq!(lighting(light, None), old.from_dir(dir));
+                assert_eq!(lighting(light, Some((col, centre))), Lighting { key: col, ..old.at(centre) });
+            }
+        }
+    }
+
+    #[test]
+    fn a_chosen_shadow_keeps_the_ambients_value() {
+        let lum = |[r, g, b]: Col| 0.3 * r + 0.59 * g + 0.11 * b;
+        for (preset, &(name, old)) in LIGHTS.iter().enumerate() {
+            for (shade, &(hue, _)) in SHADES.iter().enumerate().skip(1) {
+                let ambient = lighting(Light { preset, from: 0, shade }, None).ambient;
+                assert!((lum(ambient) - lum(old.ambient)).abs() < 0.5, "{name}, {hue}: {ambient:?}");
+                assert!(ambient.iter().all(|&c| c < 255.0), "{name}, {hue}: {ambient:?}");
+                assert_eq!(ambient == old.ambient, name == "Daylight" && hue == "blue sky", "{name}, {hue}");
+            }
+        }
+    }
+
+    #[test]
     fn shapes_survive_the_trip_to_the_worker() {
         let s = sample(1024.0, 576.0);
         let back = decode(&encode(&s));
@@ -272,12 +392,36 @@ mod tests {
         let shape = Shape { col: rgb(0xd9663a), subject: true, outline: true, kind: Kind::Plain, id: 23, pts: vec![[8.5, 4.0], [12.0, 32.0], [2.0, 5.5]] };
         let marks = [
             Mark::Shape(shape.clone()),
-            Mark::Stroke(stroke([12.4, 45.6, 200.0], 12.0, 0xfedc_1235, vec![[1.0, 7.0], [23.4, 10.5], [30.1, 15.2]])),
+            Mark::Stroke(stroke([12.4, 45.6, 200.0], 12.0, 0xfedc_1235, vec![[1.0, 7.0], [23.4, 10.5], [30.1, 15.2]]), false),
             Mark::Shape(Shape { subject: false, outline: false, kind: Kind::Glow, id: 41, ..shape }),
-            Mark::Glint(stroke(rgb(0xf2eedc), 24.0, 0x5eed_0001, vec![[9.0, 3.0], [7.0, 8.0]])),
-            Mark::Stroke(stroke(rgb(0x3e6e9e), 48.0, u32::MAX, vec![[6.0, 2.0], [0.5, 0.25]])),
+            Mark::Glint(stroke(rgb(0xf2eedc), 24.0, 0x5eed_0001, vec![[9.0, 3.0], [7.0, 8.0]]), false),
+            Mark::Stroke(stroke(rgb(0x3e6e9e), 48.0, u32::MAX, vec![[6.0, 2.0], [0.5, 0.25]]), false),
+            Mark::Stroke(stroke(rgb(0xb5652f), 12.0, 0xfeed_beef, vec![[8.5, 4.0], [14.0, 16.0]]), true),
+            Mark::Glint(stroke(rgb(0xe8b866), 48.0, 0xface_f00d, vec![[5.0, 12.0], [44.0, 44.0]]), true),
         ];
         assert_eq!(decode(&encode(&marks)), marks);
+    }
+
+    #[test]
+    fn pick_follows_the_visible_width_order_and_clip() {
+        let ground = Shape { col: rgb(0x3e6e9e), subject: false, outline: false, kind: Kind::Plain, id: 1, pts: brushwork_kit::rect_pts(0., 0., 30., 30.) };
+        let shadow = Shape { kind: Kind::Shadow, id: 2, ..ground.clone() };
+        let pigment = rgb(0xd9663a);
+        let path = vec![[15., 10.], [15., 10.], [40., 10.], [40., 25.]];
+        let s = stroke(pigment, 4., 1, path);
+        let marks = [
+            Mark::Shape(ground.clone()),
+            Mark::Stroke(s.clone(), true),
+            Mark::Shape(shadow),
+            Mark::Glint(stroke(rgb(0xf2eedc), 2., 2, vec![[23., 5.], [23., 15.]]), true),
+        ];
+        assert_eq!(colour_at(&marks, [15., 12.]), Some(pigment));
+        assert_eq!(colour_at(&marks, [15., 12.1]), Some(ground.col));
+        assert_eq!(colour_at(&marks, [23., 10.]), Some(rgb(0xf2eedc)));
+        assert_eq!(colour_at(&marks, [40., 20.]), None);
+        assert_eq!(colour_at(&[Mark::Glint(s, true)], [40., 26.]), Some(pigment));
+        assert_eq!(lighter([0., 100., 255.]), [25.5, 115.5, 255.]);
+        assert_eq!(darker([0., 100., 255.]), [0., 90., 229.5]);
     }
 
     #[test]
