@@ -4,6 +4,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as

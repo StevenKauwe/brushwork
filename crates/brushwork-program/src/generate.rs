@@ -5,7 +5,7 @@ use crate::{
     color::weights,
     expand::{Names, stroke_limit},
     region::Polygon,
-    schema::{Fill, Generator, Scatter},
+    schema::{Clump, Fill, Generator, Scatter},
 };
 
 const MAX_CELLS: u128 = 4_000_000;
@@ -150,6 +150,31 @@ fn between([low, high]: [f32; 2], fraction: f64) -> f64 {
     f64::from(low) + (f64::from(high) - f64::from(low)) * fraction
 }
 
+impl Clump {
+    fn multiplier(&self, seed: u32, center: [f64; 2]) -> f64 {
+        fn smooth(t: f64) -> f64 {
+            t * t * (3. - 2. * t)
+        }
+        let octave = |size: f64, channel| {
+            let [(i, fx), (j, fy)] = center.map(|p| {
+                let g = p / size;
+                let base = g.floor();
+                // The hash uses only the low 32 bits, even when a tiny size puts the lattice index beyond i64.
+                ((base % 4_294_967_296.) as i64, smooth(g - base))
+            });
+            let value = |i, j| f64::from(h(seed ^ 0x6C75_6D70, i, j, channel) >> 8) / 16_777_216.;
+            let lerp = |a, b, t| a + (b - a) * t;
+            let top = lerp(value(i, j), value(i + 1, j), fx);
+            let bottom = lerp(value(i, j + 1), value(i + 1, j + 1), fx);
+            lerp(top, bottom, fy)
+        };
+        let size = f64::from(self.size);
+        let c = (octave(size, 21) + 0.35 * octave(size / 2.1, 22)) / 1.35;
+        let amount = f64::from(self.amount);
+        1. - amount + amount * smooth(((c - 0.42) / (0.58 - 0.42)).clamp(0., 1.))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Layout<'a> {
     Fill(&'a Fill),
@@ -187,6 +212,11 @@ impl Layout<'_> {
                     return Err(Error::at(&format!("{path}.bend"), "expected [min, max] within -2 to 2"));
                 }
                 check_number(s.density, (0.0..=1.0).contains(&s.density), &format!("{path}.density"), "density must be 0 to 1")?;
+                if let Some(clump) = &s.clump {
+                    check_number(clump.size, clump.size > 0., &format!("{path}.clump.size"), "clump size must be positive")?;
+                    check_number(clump.amount, (0.0..=1.0).contains(&clump.amount), &format!("{path}.clump.amount"), "clump amount must be 0 to 1")?;
+                }
+                check_number(s.size_bias, s.size_bias > 0. && s.size_bias <= 10., &format!("{path}.size_bias"), "size_bias must be positive and at most 10")?;
                 let brush = names.brush(s.generator.brush.as_deref(), &s.fields, None, path)?;
                 (&s.generator, brush, [f64::from(s.spacing); 2], false)
             }
@@ -222,7 +252,17 @@ impl Layout<'_> {
                 let coverage = polygon.coverage(center.map(|v| v as f32));
                 match self {
                     Self::Fill(_) if coverage < 0.5 => continue,
-                    Self::Scatter(s) if unit(8) >= f64::from(s.density) * f64::from(coverage) => continue,
+                    Self::Scatter(s) => {
+                        let mut probability = f64::from(s.density) * f64::from(coverage);
+                        if let Some(clump) = &s.clump
+                            && clump.amount > 0.
+                        {
+                            probability *= clump.multiplier(g.seed, center);
+                        }
+                        if unit(8) >= probability {
+                            continue;
+                        }
+                    }
                     _ => {}
                 }
                 if kept.len() == remaining {
@@ -233,7 +273,9 @@ impl Layout<'_> {
                 let (width, length, wobble) = match self {
                     Self::Fill(f) => (f.width, step[0] * (1. + signed(4) * f64::from(f.length_jitter)), Some(signed(5) * f64::from(f.wobble))),
                     Self::Scatter(s) => {
-                        let width = between(s.size, unit(4)) as f32;
+                        let u = unit(4);
+                        let fraction = if s.size_bias == 1. { u } else { u.powf(f64::from(s.size_bias)) };
+                        let width = between(s.size, fraction) as f32;
                         if let Some(range) = s.fields.bend {
                             brush.bend = between(range, unit(6)) as f32;
                         }
