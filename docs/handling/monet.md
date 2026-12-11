@@ -81,6 +81,9 @@ So the dry drag (0.45) reads as his only over crust touches laid earlier and dri
 the ridges and skips the hollows; on anything thinner it lays nothing. The scumble (0.3) breaks over thin paint and
 bare canvas alike.
 
+A light laid wet into wet paint mixes with it, as his did. To keep a light clean over a passage that is still wet
+(lights on water, a sunlit wall over its shadow), lay it with `wet` 0, or after a pass with `"dry": true`.
+
 `bend` bows each piece of a sweep, so it is for two-point touches (a comma in the foliage). A longer curved stroke gets
 its curve from its path, with `bend` 0; a three-point path with bend makes a gull-wing.
 
