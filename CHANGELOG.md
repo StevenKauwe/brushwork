@@ -60,6 +60,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   value, while darks and small, distant forms keep their colour. A frame's strokes break their colour from stroke to stroke more boldly. The
   photo painters are byte-identical.
 - **Canvas page:** A stroke laid with the Stroke tool takes the light of the shape it is laid on, as the frame lit that shape: a swatch stroke in a form's shadow is darkened and turned towards the ambient light's hue instead of glowing in its raw colour. With Glow on, a stroke is a stroke of light, laid in its own colour. The engine hands an observer each shape's light (`FormLight`, `PaintObserver::after_lit`), and a program stroke can be laid with a light (`Brushstroke::lay_lit`); `lay`, the program format and every painting without page strokes are unchanged.
+- **Canvas page:** Shadows chooses the ambient light (blue sky, violet, warm bounce, green or grey, at the light's own value), and Brushes the size of the brushes the shapes are painted with (0.7 to 1.4 times). Pick takes a colour from the drawing (or Alt-click), Lighter and Darker step it, and Inside keeps a stroke within the shape it starts on. At their defaults every painting is unchanged.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**

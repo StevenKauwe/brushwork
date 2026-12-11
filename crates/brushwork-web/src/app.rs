@@ -14,10 +14,19 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, Document, HtmlCanvasElement, HtmlElement, ImageData, MessageEvent, PointerEvent, Worker, WorkerOptions, WorkerType};
 
-use crate::scene::{self, FROM, Kind, LIGHTS, LINEN, Mark, PALETTE, Shape};
+use crate::scene::{self, FROM, Kind, LIGHTS, LINEN, Mark, PALETTE, SHADES, Shape};
 use crate::stabilize;
 
-const BRUSHES: [(&str, f64); 3] = [("small", 12.0), ("medium", 24.0), ("large", 48.0)];
+const WIDTHS: [(&str, f64); 3] = [("small", 12.0), ("medium", 24.0), ("large", 48.0)];
+
+// The canvas clip overload that takes a fill rule, for self-crossing outlines as in the worker.
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = CanvasRenderingContext2D)]
+    type ClipContext;
+    #[wasm_bindgen(method)]
+    fn clip(this: &ClipContext, rule: &str);
+}
 
 struct App {
     doc: Document,
@@ -30,12 +39,15 @@ struct App {
     /// the pointer's samples, `[x, y, time in ms]` in canvas pixels, as they came
     drawing: Option<Vec<[f64; 3]>>,
     col: Col,
+    picking: bool,
     subject: bool,
     outline: bool,
     /// the next shape is a cast shadow or a glowing light. Glow also applies to strokes.
     kind: Kind,
     stroke: bool,
+    inside: bool,
     brush: usize,
+    brushes: usize,
     light: scene::Light,
     seed: u32,
     painted: Option<ImageData>,
@@ -63,14 +75,17 @@ impl App {
     fn draw_flat(&self) {
         self.ctx.set_fill_style_str(&format!("#{LINEN:06x}"));
         self.ctx.fill_rect(0.0, 0.0, self.w as f64, self.h as f64);
-        let shape = |pts: &[[f64; 2]], col, outline, kind| {
-            let Some(first) = pts.first() else { return };
+        let outline_path = |pts: &[[f64; 2]]| {
             self.ctx.begin_path();
+            let Some(first) = pts.first() else { return };
             self.ctx.move_to(first[0], first[1]);
             for p in &pts[1..] {
                 self.ctx.line_to(p[0], p[1]);
             }
             self.ctx.close_path();
+        };
+        let shape = |pts: &[[f64; 2]], col, outline, kind| {
+            outline_path(pts);
             // (a shadow shows where it falls, as a dusky veil; the painter derives its colour)
             self.ctx.set_fill_style_str(&if kind == Kind::Shadow { "rgba(29, 26, 48, 0.45)".to_string() } else { hex(col) });
             self.ctx.fill();
@@ -85,14 +100,18 @@ impl App {
                 self.ctx.stroke();
             }
         };
-        let stroke = |pts: &mut dyn Iterator<Item = [f64; 2]>, col, width| {
+        let stroke = |pts: &mut dyn Iterator<Item = [f64; 2]>, col, width, clip: Option<&Shape>| {
             let Some([x, y]) = pts.next() else { return };
+            self.ctx.save();
+            if let Some(shape) = clip {
+                outline_path(&shape.pts);
+                self.ctx.unchecked_ref::<ClipContext>().clip("evenodd");
+            }
             self.ctx.begin_path();
             self.ctx.move_to(x, y);
             for [x, y] in pts {
                 self.ctx.line_to(x, y);
             }
-            self.ctx.save();
             self.ctx.set_line_cap("round");
             self.ctx.set_line_join("round");
             self.ctx.set_line_width(width);
@@ -100,22 +119,56 @@ impl App {
             self.ctx.stroke();
             self.ctx.restore();
         };
-        for mark in &self.marks {
+        for (i, mark) in self.marks.iter().enumerate() {
             match mark {
                 Mark::Shape(s) => shape(&s.pts, s.col, s.outline, s.kind),
-                Mark::Stroke(s) | Mark::Glint(s) => {
+                Mark::Stroke(s, inside) | Mark::Glint(s, inside) => {
                     let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
-                    stroke(&mut s.path.iter().map(|p| p.map(f64::from)), s.color.map(|c| f64::from(c) * 255.0), f64::from(width));
+                    let clip = s.path.first().filter(|_| *inside).and_then(|p| scene::shape_at(&self.marks[..i], p.map(f64::from)));
+                    stroke(&mut s.path.iter().map(|p| p.map(f64::from)), s.color.map(|c| f64::from(c) * 255.0), f64::from(width), clip);
                 }
             }
         }
         if let Some(raw) = &self.drawing {
             let path = stabilize::path(raw, self.unit(), false);
             if self.stroke {
-                stroke(&mut path.into_iter(), self.col, BRUSHES[self.brush].1);
+                let clip = path.first().filter(|_| self.inside).and_then(|&p| scene::shape_at(&self.marks, p));
+                stroke(&mut path.into_iter(), self.col, WIDTHS[self.brush].1, clip);
             } else {
                 shape(&path, self.col, self.outline, self.kind);
             }
+        }
+    }
+
+    fn show_colour(&self) {
+        if let Some(chip) = el(&self.doc, "current") {
+            let colour = hex(self.col);
+            let _ = chip.style().set_property("background", &colour);
+            let _ = chip.set_attribute("aria-label", &format!("current colour {colour}"));
+        }
+    }
+
+    fn set_colour(&mut self, col: Col) {
+        self.col = col;
+        if let Ok(list) = self.doc.query_selector_all(".swatch") {
+            for k in 0..list.length() {
+                if let Some(b) = list.item(k).and_then(|n| n.dyn_into::<HtmlElement>().ok()) {
+                    let _ = b.set_attribute("aria-pressed", "false");
+                }
+            }
+        }
+        self.show_colour();
+    }
+
+    fn light_text(&self) {
+        if let Some(b) = el(&self.doc, "light") {
+            b.set_text_content(Some(&format!("Light: {}", LIGHTS[self.light.preset].0)));
+        }
+        if let Some(b) = el(&self.doc, "from") {
+            b.set_text_content(Some(&format!("From the {}", FROM[self.light.from].0)));
+        }
+        if let Some(b) = el(&self.doc, "shades") {
+            b.set_text_content(Some(&format!("Shadows: {}", SHADES[self.light.shade].0)));
         }
     }
 
@@ -169,6 +222,8 @@ impl App {
         msg.push(&JsValue::from_f64(self.light.preset as f64));
         msg.push(&JsValue::from_f64(self.light.from as f64));
         msg.push(&JsValue::from_f64(4.0));
+        msg.push(&JsValue::from_f64(self.light.shade as f64));
+        msg.push(&JsValue::from_f64(f64::from(scene::BRUSHES[self.brushes].1)));
         let _ = self.worker.post_message(&msg);
         self.status("Painting…", Some(0.0));
         self.show();
@@ -256,11 +311,14 @@ pub fn app_start() -> Result<(), JsValue> {
         marks: scene::sample(w as f64, h as f64),
         drawing: None,
         col: rgb(PALETTE[3]),
+        picking: false,
         subject: true,
         outline: false,
         kind: Kind::Plain,
         stroke: false,
+        inside: false,
         brush: 1,
+        brushes: 2,
         light: scene::Light::default(),
         seed: 1,
         painted: None,
@@ -351,15 +409,7 @@ pub fn app_start() -> Result<(), JsValue> {
             let app = app.clone();
             let col = rgb(*c);
             let cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
-                let a = &mut app.borrow_mut();
-                a.col = col;
-                if let Ok(list) = a.doc.query_selector_all(".swatch") {
-                    for k in 0..list.length() {
-                        if let Some(n) = list.item(k).and_then(|n| n.dyn_into::<HtmlElement>().ok()) {
-                            let _ = n.set_attribute("aria-pressed", "false");
-                        }
-                    }
-                }
+                app.borrow_mut().set_colour(col);
                 if let Some(t) = e.current_target().and_then(|t| t.dyn_into::<HtmlElement>().ok()) {
                     let _ = t.set_attribute("aria-pressed", "true");
                 }
@@ -368,7 +418,26 @@ pub fn app_start() -> Result<(), JsValue> {
             cb.forget();
             pal.append_child(&b)?;
         }
+        let chip = doc.create_element("span")?;
+        chip.set_id("current");
+        chip.set_class_name("chip");
+        chip.set_attribute("role", "img")?;
+        pal.append_child(&chip)?;
+        for (id, label) in [("pick", "Pick"), ("lighter", "Lighter"), ("darker", "Darker")] {
+            let button = doc.create_element("button")?;
+            button.set_id(id);
+            button.set_text_content(Some(label));
+            pal.append_child(&button)?;
+        }
     }
+    app.borrow().show_colour();
+    set_pressed(&doc, "pick", false);
+    click(&doc, "pick", &app, |a| {
+        a.picking = !a.picking;
+        set_pressed(&a.doc, "pick", a.picking);
+    });
+    click(&doc, "lighter", &app, |a| a.set_colour(scene::lighter(a.col)));
+    click(&doc, "darker", &app, |a| a.set_colour(scene::darker(a.col)));
     set_pressed(&doc, "subject", true);
     set_pressed(&doc, "outline", false);
     click(&doc, "subject", &app, |a| {
@@ -403,34 +472,39 @@ pub fn app_start() -> Result<(), JsValue> {
         a.show();
     });
     click(&doc, "brush", &app, |a| {
-        a.brush = (a.brush + 1) % BRUSHES.len();
+        a.brush = (a.brush + 1) % WIDTHS.len();
         if let Some(b) = el(&a.doc, "brush") {
-            b.set_text_content(Some(&format!("Brush: {}", BRUSHES[a.brush].0)));
+            b.set_text_content(Some(&format!("Brush: {}", WIDTHS[a.brush].0)));
         }
         a.show();
     });
-    let light_text = |a: &App| {
-        if let Some(b) = el(&a.doc, "light") {
-            b.set_text_content(Some(&format!("Light: {}", LIGHTS[a.light.preset].0)));
+    click(&doc, "inside", &app, |a| {
+        a.inside = !a.inside;
+        set_pressed(&a.doc, "inside", a.inside);
+        a.show();
+    });
+    click(&doc, "brushes", &app, |a| {
+        a.brushes = (a.brushes + 1) % scene::BRUSHES.len();
+        a.fresh = false;
+        if let Some(b) = el(&a.doc, "brushes") {
+            b.set_text_content(Some(&format!("Brushes for shapes: {}", scene::BRUSHES[a.brushes].0)));
         }
-        if let Some(b) = el(&a.doc, "from") {
-            b.set_text_content(Some(&format!("From the {}", FROM[a.light.from].0)));
-        }
-    };
-    light_text(&app.borrow());
+    });
+    app.borrow().light_text();
     click(&doc, "light", &app, |a| {
         a.light.preset = (a.light.preset + 1) % LIGHTS.len();
         a.fresh = false;
-        if let Some(b) = el(&a.doc, "light") {
-            b.set_text_content(Some(&format!("Light: {}", LIGHTS[a.light.preset].0)));
-        }
+        a.light_text();
     });
     click(&doc, "from", &app, |a| {
         a.light.from = (a.light.from + 1) % FROM.len();
         a.fresh = false;
-        if let Some(b) = el(&a.doc, "from") {
-            b.set_text_content(Some(&format!("From the {}", FROM[a.light.from].0)));
-        }
+        a.light_text();
+    });
+    click(&doc, "shades", &app, |a| {
+        a.light.shade = (a.light.shade + 1) % SHADES.len();
+        a.fresh = false;
+        a.light_text();
     });
     click(&doc, "undo", &app, |a| {
         a.marks.pop();
@@ -467,8 +541,17 @@ pub fn app_start() -> Result<(), JsValue> {
     let target: &web_sys::EventTarget = canvas.as_ref();
     on::<PointerEvent>(target, "pointerdown", &app, |a, e| {
         e.prevent_default();
-        let _ = a.canvas.set_pointer_capture(e.pointer_id());
         let p = a.at(&e);
+        if a.picking || e.alt_key() {
+            // (on bare canvas the colour stays as it was, and so does its swatch)
+            if let Some(c) = scene::colour_at(&a.marks, [p[0], p[1]]) {
+                a.set_colour(c);
+            }
+            a.picking = false;
+            set_pressed(&a.doc, "pick", false);
+            return;
+        }
+        let _ = a.canvas.set_pointer_capture(e.pointer_id());
         a.drawing = Some(vec![p]);
         a.show();
     });
@@ -509,8 +592,8 @@ pub fn app_start() -> Result<(), JsValue> {
                 let length: f64 = path.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
                 (path.len() >= 2 && length >= 4.0).then(|| {
                     let seed = (js_sys::Math::random() * (f64::from(u32::MAX) + 1.0)) as u32;
-                    let stroke = scene::stroke(a.col, BRUSHES[a.brush].1, seed, path);
-                    if a.kind == Kind::Glow { Mark::Glint(stroke) } else { Mark::Stroke(stroke) }
+                    let stroke = scene::stroke(a.col, WIDTHS[a.brush].1, seed, path);
+                    if a.kind == Kind::Glow { Mark::Glint(stroke, a.inside) } else { Mark::Stroke(stroke, a.inside) }
                 })
             } else {
                 let d = stabilize::outline(&raw, a.unit());
@@ -522,7 +605,7 @@ pub fn app_start() -> Result<(), JsValue> {
                         .iter()
                         .filter_map(|m| match m {
                             Mark::Shape(s) => Some(s.id),
-                            Mark::Stroke(_) | Mark::Glint(_) => None,
+                            Mark::Stroke(..) | Mark::Glint(..) => None,
                         })
                         .max()
                         .unwrap_or(0)
