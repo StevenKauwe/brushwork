@@ -10,6 +10,9 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   feathered outline instead of being cut). Existing programs expand byte for byte as before.
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
+- `Style::stroke_scale` sets the brush size a film's frames are painted with (`Dynamics::stroke_scale`; 1, the default,
+  keeps the painter's own size, so there are **no oil pixel changes** for films that do not set it). **Breaking for
+  `Style { .. }` literals without `..Style::DEFAULT`**, as `ground` was: add `stroke_scale: 1.0` or `..Style::DEFAULT`.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
   pigment. `Painting::keep_wet()` tracks which paint is open, and `dry()` sets it. `tooth` lets dry brush and
   scumble catch ridges and canvas threads. `alt_share` sets how many bristles carry the second colour.
