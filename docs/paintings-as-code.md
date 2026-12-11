@@ -107,7 +107,7 @@ scattered ones cannot.
 - A feathered region that feeds a `scatter` without `clip` lets touches hang past its edge, and abutting zones get
   hairy halos. Clip scatters that tile a form, or overlap the zones and lose the seam with a pass across it.
 - A `scatter`'s `density` stops at 1. For more touches inside each clump, lower `spacing`; for fewer clumps, set
-  `clump.coverage` (once it lands) rather than thinning `density`, which thins the clumps too.
+  `clump.coverage` rather than thinning `density`, which thins the clumps too.
 - To measure a passage, use `impression sample <image> <box or poly:...> --against <reference> --clusters 3`. A mean
   can be right while the passage is wrong: the clusters show whether his light, dark and middle are there, or
   averaged into one colour.
