@@ -159,7 +159,70 @@ and Chicago versions of the Bedroom, hatched shading was added as a last touch t
 In a program, a pass with `"dry": true` starts a new session: the paint below has set and new strokes lie over it.
 `passes` gives a pass order for each period, each pass with one job. For the reference, use "Saint-Rémy summer 1889":
 ground, blue drawing, thin underpainting, the body of directional strokes wet into wet, a reworking on set paint, then
-the contours and the dots.
+the contours and the dots. For the still life *Roses* (May 1890), use "Saint-Rémy spring 1890" (next section).
+
+## Saint-Rémy spring 1890: still life
+
+In his last days at the asylum he painted flowers. "I'm working here with calm, unremitting ardour to give a last
+stroke of the brush. I'm working on a canvas of roses on bright green background and two canvases of large bouquets of
+violet Irises" (letter 870, 11 May 1890; the edition's note identifies these roses as F 681). Two days later: "I've also
+just finished a canvas of pink roses against yellow-green background in a green vase", and "as regards work, my mind
+feels absolutely serene and the brushstrokes come to me and follow each other very logically" (letter 872, 13 May; the
+edition's note identifies the roses as F 682 / JH 1979, which the profile takes to be the Met's vertical *Roses*, the
+reference: the Met's own page could not be read from this session). To his sister, from Auvers: "in the last few days
+at St-Rémy I worked like a man in a frenzy, especially on bouquets of flowers. Roses and violet Irises" (letter 879).
+The four still lifes were "painted as a series in May 1890, shortly before the artist's departure from the asylum of
+Saint Paul de Mausole in Saint-Rémy, Provence" (Centeno et al. 2017). The paint was thick and left wet: "These canvases
+will take a good month to dry, but the man who works here will take care of sending them after my departure" (letter
+870). The profile sets `body` 0.9 for the period: the blooms stand up in the Met's image, the wall and the table less.
+
+**Colours.** His last order from Saint-Rémy, on 29 April 1890, was for large tubes of zinc white, cobalt, Veronese
+green, ordinary lake, emerald green, chrome 1 and 2, orange lead and ultramarine, "Then (but from Tasset's) 2 geranium
+lake, medium-sized tubes" (letter 863); on 11 May he thanked Theo for "canvases and colours from Tasset & Lhote"
+(letter 870). The Met's analysis of *Roses* (Centeno et al. 2017) finds "the white ground preparation containing lead
+white and CaCO3" (the profile's "white" ground); blooms of eosin red, which he bought as geranium lake, with zinc
+white ("The white pigment for the other flowers is likely zinc white"; lead white mapped in one flower and part of
+another in the detail they imaged); a brazilwood lake in the table and the stems: "Van Gogh used brazilwood,
+and that no cochineal or any other organic colorant is present"; and a "Prussian blue paint layer on top of the stratigraphy" where "the pink paint is
+protected by the blue horizon line". The profile has no brazilwood swatch: `carmine`, another red lake, stands in for
+it. The yellow-green wall and the green vase were not analysed; emerald green or viridian with chrome yellow and zinc
+white is the profile's choice, keyed to the photograph (`palette_notes`).
+
+**Faded colour.** The roses were pink. "Fading of the red lakes has resulted in pink paints that now look white and in
+purple paints that now look blue"; "Burnstock et al. have reported that the most severe fading tends to occurs where
+the lakes are mixed with lead white or zinc white [11], as observed in the blooms." The table's top layer "must have
+been colored by a brazilwood lake similar to the one in the darker pink layer beneath and that this colorant has now
+faded", while in "the dark red paint used for some of the stems ... the lake—used without the admixture of white—does
+not appear to have faded to the extent observed in the flowers" (Centeno et al.). As everywhere in this profile, paint
+what the photograph shows: blooms of cream and white with a trace of pink only where pink survives (the upper left
+roses), a pale grey-white table, and the dark red of stems and buds in `carmine`. Don't restore the pink.
+
+**The parts**, as the Met's image shows them (about 1200 px wide; measured with `impression sample`):
+- **The background** is flat: one yellow-green value (about L* 61, a* -19, b* +22) in short strokes that cross in
+  shifting directions, running up to the bouquet's edge rather than under it. Keep it one value and vary only its hue
+  and the direction of its strokes.
+- **The vase** is a mid green (about L* 50) in strokes that follow its swell, lighter at the shoulder, with a dark
+  blue outline.
+- **The table** is pale and nearly neutral (about L* 68), in level strokes, with the blue horizon line laid over it,
+  and a few fallen petals and leaf-tips on it, each a few loose curls.
+- **The blooms** are the lightest mass and the thickest paint: their light cluster is about L* 71, but the bouquet as a
+  whole measures L* 53-64 per cell, so key the roses' body to that and keep L* 71 for the lit curls. Each rose is a cluster of short, thick,
+  curling strokes round its centre, cream and white streaked with faded pink, a little yellow and a pale blue-green;
+  blue lines curl through some of them. The bouquet reads by value and relief against the wall, not by a big contrast:
+  the darks are the leaves and the lines. Inside the bouquet those darks are near-neutral blue-black lines and grey
+  shadows (about L* 21 and 44, a* -3 to -8), not saturated green leaves.
+- **The leaves** are flat, pointed shapes in two or three greens, the darkest near L* 36, a few strokes each, laid
+  between and over the edges of the blooms.
+- **The dark contours** run along the table's edge, round the vase, along the leaves and stems, and in broken lines in
+  and round the blooms.
+
+`passes` gives the order: ground, background, table, vase, the blooms, the leaves, the contours (the table goes before
+the vase, or its strokes paint over the vase's foot; the Roses painter found this). The horizon line over
+the table's pink is the one order the analysis fixes; the rest is the profile's reading of the picture. He finished
+within days a canvas that needed a month to dry, so every pass after the ground is laid into open paint: none of them
+is `"dry": true`. Lay the blooms with `curl` touches and explicit curling paths (a rose's spiral is a path, with `bend`
+0), streaked with `alt`; the leaves as a few `impasto dash` strokes or explicit strokes each; the contours last with
+the `contour` brush at its low `wet`, so a line keeps its edge in the wet paint.
 
 ## Judging it
 
@@ -188,9 +251,28 @@ form. No detail below the stroke: a poppy is one dab. No colour the reference ha
   angle or a `flow`, with at most a `wobble` in the middle. His spirals, S-curves and long crescents are neither. The
   profile lays the fields along a `flow` and gives the long curves explicit paths, which costs placed strokes where he
   spent one gesture.
-- **Paint mixed in the stroke.** A loaded brush of his drags two or three colours through each other. The engine has
-  `wet` (mixing as pigment into open paint below), `pickup` (dragging it along), `alt` (one unmixed second colour on
-  some bristles) and `carry` (the colour turning along the stroke). A third streak needs a second stroke.
+- **Paint mixed in the stroke.** A loaded brush of his drags two or three colours through each other. The cross-sections
+  of the 1890 still lifes show the layers it leaves. In *Roses*, "The pink in the blooms were achieved mainly by
+  applying eosin red and zinc white paints wet on wet and also by mixing these two paints", and a sample from a rose
+  has "eosin red and zinc white-containing paints, applied wet on wet"; the red lies over what was there before: "Two
+  of the red paint endmembers are on a white paint layer and one ... is on a green paint layer of the bud". In the
+  Met's *Irises*, "the blue and red lake-containing paints were applied wet on wet", and its background shows "the wet
+  on wet application of eosin red and lead white paints" (Centeno et al. 2017). In the Met's image of *Roses* one bloom
+  stroke often carries cream, a faded pink and a pale blue-green side by side along its length, unblended. The
+  engine's nearest means: `alt` with `alt_share` (a second, unmixed colour on some bristles: about 0.22 for faint
+  streaks, about 0.5 for two colours side by side; either way the bands are ruler-straight and the same from end to
+  end), `wet` (mixing as pigment into the open paint below, his "wet on wet": it mixes in place and drags nothing
+  along; measured on Roses), `pickup` (only matters together with `carry`) and `carry` (the colour turning along the
+  stroke, across its whole width). What reaches his streaks on Roses is a composite: the body stroke, then one to
+  three narrow streak strokes laid into it at `wet` 0.25, each 0.3-0.5 of the body's width, tapering, wandering and
+  stopping at 45-80% of its length. **Lay every streak at the body's own `load`, and give it the body's `clip`** (an unclipped streak's hairs cross the outline the body keeps; Roses, session 3). Measured on Roses (session 2,
+  relief renders with every colour set to one grey): a streak at the body's load rides inside the body's crest (relief
+  no stronger than the body alone), and its colour still shows; a streak thinner than the body cuts its own groove with
+  lit lips (the thinner, the stronger: load 0.05 adds half again as much relief). The colour shows at any load, down
+  to 0.05: load sets thickness, not how much colour shows. Streak `wet` matters little (0.25-0.8). This composite is the
+  method for his loaded stroke; it costs two to four sweeps per gesture. What his relief has beyond it (dense bristle
+  striations and sharp edge ridges along the stroke, where the engine lays broad smooth crests) is the fine surface the
+  engine does not give at all.
 - **Half-dry paint.** He reworked "after the paint had partially dried". The engine knows paint as open or set; the
   profile treats the reworking as set (`"dry": true`).
 - **The darkest darks.** Mix greens and blues for the darks from the masstones, `viridian (masstone)` and
@@ -216,5 +298,7 @@ form. No detail below the stroke: a poppy is one dab. No colour the reference ha
 Listed in `van-gogh.json` (`sources`), each with its URL. Exact quotations above are from those documents: the letters
 in the edition's English translation; Hendriks, Jansen, Salvant et al., "A comparative study of Vincent van Gogh's
 Bedroom series"; Pozzi, Basso, Centeno et al., "Altered identity: fleeting colors and obscured surfaces in Van Gogh's
-Landscapes in Paris, Arles, and Saint-Rémy" (Heritage Science, 2021). Mark sizes were measured on the Met's image of the
+Landscapes in Paris, Arles, and Saint-Rémy" (Heritage Science, 2021); Centeno, Hale, Carò et al., "Van Gogh's Irises
+and Roses: the contribution of chemical analyses and imaging to the assessment of color changes in the red lake
+pigments" (Heritage Science, 2017). Mark sizes were measured on the Met's image of the
 reference.
