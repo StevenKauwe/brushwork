@@ -66,6 +66,18 @@ strokes that follow the form and end ragged. Three tools do this:
 - A fill with `edge: "lost"` thins out across its region's `feather` instead of being cut there.
 - A generator with a `field` and `follow` runs its strokes round, out from, or along a form.
 
+**A form turns in value with `carry`, not with rings.** A wet light either keeps its value and keeps a near-crisp
+side, or melts and loses about 40% of its contrast, so neither turns a cheek over the 20-70 px a portrait's planes
+take. Rings or bands of value round the form print steps. Lay strokes across the turn instead, each one's pigment
+grading from the light into the shadow along its path (`carry`, with `pickup` above 0). What a head taught:
+- Run the strokes square to the edge of the form, so neighbouring strokes' ramps coincide.
+- Space the path's points 1-3 px apart. `carry` steps at each piece, so a path sampled every 4 px prints rungs; check
+  the spacing in the program's JSON, not the generator's intent.
+- Lay them at `wet` 0.6-0.8 so the seams between strokes melt.
+- No contour bands across them: their edges cross the strokes and print a woven hatch.
+- Vary their length and direction, and let the shadow planes cut across them: one family of evenly spaced curves
+  reads as combed.
+
 Regions (`regions`) are scaffolds: name each mass once and reuse it to clip strokes and feed generators. Generators
 (`fill`, `scatter`) take a seed; each touch's seed comes from its place, so you can grow a region without the other
 strokes moving. A generator's `colors` are weighted, so one `scatter` can lay a field of broken colour; its `alt`
@@ -151,7 +163,8 @@ scattered ones cannot.
 - `overall` is a geometric mean of the three, a convenience only.
 - The scores have noise: moving only a program's seeds moves `value` by about 0.01. Differences smaller than that
   are not differences; choose between such revisions by eye, and keep each pass's seeds fixed while you change
-  another pass, so one edit doesn't reshuffle everything.
+  another pass, so one edit doesn't reshuffle everything. Derive each generator's seed from a stable name (its section and passage), not
+  a running counter: a passage inserted mid-list then leaves every other passage's touches where they were.
 
 ## 2 · The loop
 
