@@ -307,8 +307,11 @@ mod tests {
         probe_frame_with(subject_col, mark.into_iter().collect(), light)
     }
 
-    /// The probe scene with `strokes` laid after the subject, on the GPU when the tests ask for it
-    /// (`OIL_TEST_BACKEND=gpu` with brushwork's `gpu` feature; run those tests on one thread).
+    /// The probe scene with `strokes` laid after the subject. With `OIL_TEST_WEB_GPU=1` (and brushwork's `gpu`
+    /// feature) it is painted on the GPU. The backend is global and the page's other tests paint on the CPU side by
+    /// side, so run these on their own and on one thread:
+    ///   OIL_TEST_WEB_GPU=1 cargo test --release -p brushwork-web --features brushwork/gpu --lib -- take_the_shadow
+    ///     turns_with_it glint_is_not_lit --test-threads=1
     fn probe_frame_with(subject_col: u32, strokes: Vec<Mark>, light: scene::Light) -> Vec<u8> {
         let shape = |id, col, subject, pts| Mark::Shape(Shape { col: rgb(col), subject, outline: false, kind: Kind::Plain, id, pts });
         let mut marks = vec![
@@ -317,7 +320,7 @@ mod tests {
             shape(3, subject_col, true, ell_pts(960.0, Y as f64, 440.0, 340.0, 96, 0.0)),
         ];
         marks.extend(strokes);
-        let gpu = std::env::var("OIL_TEST_BACKEND").is_ok_and(|v| v == "gpu");
+        let gpu = std::env::var("OIL_TEST_WEB_GPU").is_ok_and(|v| v == "1");
         if gpu {
             brushwork::set_backend(brushwork::Backend::Gpu);
         }
