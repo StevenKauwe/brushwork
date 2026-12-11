@@ -181,6 +181,8 @@ const STEADY_PICKUP: f32 = 0.18;
 const BODY: f32 = 0.4;
 /// How many of a brush's bristles carry its second colour unless a stroke says otherwise.
 pub const ALT_SHARE: f32 = 0.22;
+/// How far, in brush widths, a fully wet touch's sides feather out into fully open paint.
+pub const MELT: f32 = 0.35;
 /// How much extra pigment a wash leaves along its edge (see `Mask::composite`).
 const EDGE_DEPOSIT: f64 = 2.5;
 
@@ -354,6 +356,8 @@ pub struct Stroke {
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
     /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
     /// the sweep, so its joints do not show. Needs `keep_wet`.
+    /// Into open paint the touch's sides also melt: they feather outward by up to `MELT` brush widths at `wet` 1,
+    /// mixing more with the paint there toward the edge.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -747,7 +751,11 @@ impl Painting {
         // the footprint can be. The footprint is never wider than half_max either side of its (bent) centre line
         // (taper <= 1, the ragged-side noise < 1), and never longer than len, so a pixel outside those bounds would
         // fail the exact tests below anyway; the bounds carry a pixel of margin so rounding can't cut a pixel off.
-        let half_max = s.width * 0.53 * (1.0 + 1e-4) + 1e-3;
+        let melt = if s.wet > 0.0 && self.open.is_some() { s.wet * MELT * s.width } else { 0.0 };
+        let mut half_max = s.width * 0.53 * (1.0 + 1e-4) + 1e-3;
+        if melt > 0.0 {
+            half_max += melt;
+        }
         let (slant_k, slant_c) = ((hf(id, 991) - 0.5) * 1.7, (hf(id, 992) - 0.5) * 0.25);
         let ridge_k = if self.fast_photo { STYLE[Band::Mid as usize].ridge } else { recipe().ridge };
         let size_k = (s.width / z / 40.0).clamp(0.3, 1.5);
@@ -936,21 +944,36 @@ impl Painting {
                 };
                 let u = u + s.along;
                 let half = s.width / 2.0 * taper * (0.94 + 0.12 * noise(u / (9.0 * z), 0.0, id));
-                if v.abs() > half {
-                    continue;
-                }
+                let i = y as usize * width + x as usize;
+                let m_px = if melt > 0.0 {
+                    // A later piece feathers into the paint from before the sweep's first touch here.
+                    let ((open, opened_by), before_sweep) = wet_paint.as_ref().expect("a wet stroke needs Painting::keep_wet first");
+                    let openness = if sweep_tag == Some(opened_by[i]) { before_sweep[i][3] } else { open[i] };
+                    melt * openness
+                } else {
+                    0.0
+                };
+                let side = if m_px > 0.0 {
+                    if v.abs() > half + m_px {
+                        continue;
+                    }
+                    smooth(-m_px, edge_soft, half - v.abs())
+                } else {
+                    if v.abs() > half {
+                        continue;
+                    }
+                    smooth(0.0, edge_soft, half - v.abs())
+                };
                 // (each bristle reads the noise at its own phase: sharing the lattice lined every bristle's skips up in
                 // columns, a fine vertical grain across the stroke; outside the dry zone the first factor is exactly
                 // 0, and so is skip, so the noise isn't needed there)
                 let dry_k = smooth(dry_at - (0.18f32).min(2.5 * s.width / whole_len), dry_at, whole);
                 let skip = if dry_k == 0.0 { 0.0 } else { dry_k * (0.35 + 0.65 * noise(u / (5.0 * z) + 37.0 * r3, b as f32 * 3.7, id ^ 9)) };
-                let side = smooth(0.0, edge_soft, half - v.abs());
                 let mut a = landed * side * (1.0 - smooth(0.45, 0.8, skip)) * lift_k;
                 if s.tool == Tool::Knife {
                     a *= smooth(0.25, 0.45, noise(u / (7.0 * z), v / (2.5 * z), id ^ 77) + 0.35 * (1.0 - whole));
                 }
                 a *= m_k;
-                let i = y as usize * width + x as usize;
                 if s.tooth > 0.0 {
                     let (xf, yf) = ((x as usize + self.origin[0]) as f32, (y as usize + self.origin[1]) as f32);
                     let g = grain(xf, yf);
@@ -998,7 +1021,11 @@ impl Painting {
                 });
                 if s.wet > 0.0 {
                     let [r, g, b, openness] = mix_from.expect("a wet stroke needs Painting::keep_wet first");
-                    let m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
+                    let mut m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
+                    if m_px > 0.0 {
+                        let t = ((v.abs() - (half - edge_soft)) / (edge_soft + m_px)).clamp(0.0, 1.0);
+                        m += (0.9 - m).max(0.0) * t;
+                    }
                     if m > 0.004 {
                         c = km_mix(c, [r, g, b], m);
                     }
@@ -2755,6 +2782,8 @@ pub struct Sweep<'a> {
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
     /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
     /// the sweep, so its joints do not show. Needs `keep_wet`.
+    /// Into open paint the touch's sides also melt: they feather outward by up to `MELT` brush widths at `wet` 1,
+    /// mixing more with the paint there toward the edge.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -6892,6 +6921,68 @@ mod tests {
     fn blue_band_and_yellow_stroke() -> (Painting, Stroke) {
         let yellow = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(22.0), [0.98, 0.78, 0.04], 23) };
         (blue_band(true), sweep_path(&[[6.0, 60.0], [186.0, 60.0]], &yellow)[0])
+    }
+
+    fn dark_band_and_light_touch() -> (Painting, Stroke) {
+        let mut p = Painting::with_size(256, 96, CREAM);
+        p.keep_wet();
+        for (id, y) in [(11, 32.0), (19, 64.0)] {
+            let dark = Sweep { wet: 0.3, ..Sweep::new(Tool::Flat, Width::Even(64.0), [0.23, 0.27, 0.13], id) };
+            for s in sweep_path(&[[-64.0, y], [320.0, y]], &dark) {
+                p.stroke(&s, None);
+            }
+        }
+        let light = Sweep::new(Tool::Filbert, Width::Even(26.0), [0.92, 0.86, 0.65], 23);
+        (p, Stroke { part: None, ..sweep_path(&[[4.0, 48.0], [252.0, 48.0]], &light)[0] })
+    }
+
+    #[test]
+    fn a_wet_touch_melts_into_open_paint() {
+        let _style = styled(Style::DEFAULT);
+        let edges = |wet| {
+            let (mut p, touch) = dark_band_and_light_touch();
+            let before = p.col.clone();
+            p.stroke(&Stroke { wet, ..touch }, None);
+            // Average the touch's contrast against the paint it covered over the middle 100 px of its length.
+            let w = p.size()[0];
+            let mut profile: Vec<_> = p
+                .col
+                .chunks_exact(w)
+                .zip(before.chunks_exact(w))
+                .map(|(after, before)| (78..178).map(|x| contrast(after[x], before[x])).sum::<f32>() / 100.0)
+                .collect();
+            let mid = profile.len() / 2;
+            // The two sides can carry different mixtures. Take each side's full contrast 6.5–8.5 px
+            // off centre, just inside the margin, and interpolate the crossings on the way out from there.
+            profile[mid..].reverse();
+            [&profile[..mid], &profile[mid..]].map(|side| {
+                let side = &side[..mid - 6];
+                let core = side[side.len() - 3..].iter().sum::<f32>() / 3.0;
+                let crossing = |fraction: f32| {
+                    let level = fraction * core;
+                    let (i, pair) = side.windows(2).enumerate().rev().find(|(_, p)| p[0] < level && level <= p[1]).expect("edge must cross the threshold");
+                    i as f32 + (level - pair[0]) / (pair[1] - pair[0])
+                };
+                crossing(0.9) - crossing(0.1)
+            })
+        };
+        let (dry, wet) = (edges(0.0), edges(0.8));
+        let widths = format!("10–90% edge widths (upper, lower) were {dry:.3?} px dry and {wet:.3?} px wet");
+        assert!(wet[0] >= 3.0 * dry[0] && wet[1] >= 3.0 * dry[1], "{widths}, expected at least 3× on both sides");
+        eprintln!("{widths}");
+    }
+
+    #[test]
+    fn a_wet_touch_on_set_paint_keeps_its_edge() {
+        let _style = styled(Style::DEFAULT);
+        let (mut dry, touch) = dark_band_and_light_touch();
+        let (mut wet, _) = dark_band_and_light_touch();
+        dry.dry();
+        wet.dry();
+        dry.stroke(&touch, None);
+        wet.stroke(&Stroke { wet: 0.8, ..touch }, None);
+        assert!(bytemuck::cast_slice::<_, u8>(&wet.col) == bytemuck::cast_slice::<_, u8>(&dry.col), "colour differs on set paint");
+        assert!(bytemuck::cast_slice::<_, u8>(&wet.thick) == bytemuck::cast_slice::<_, u8>(&dry.thick), "thickness differs on set paint");
     }
 
     #[test]
