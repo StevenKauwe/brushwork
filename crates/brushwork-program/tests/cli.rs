@@ -119,3 +119,95 @@ fn lint_advises_and_exits_zero() {
     assert!(json["findings"].is_array());
     assert!(json["thickness"]["focus_over_rest"].as_f64().unwrap() > 0.);
 }
+
+#[test]
+fn figure_reports_and_draws_a_cropped_sheet() {
+    let dir = directory("figure");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/figure.json");
+    let args = [Path::new("figure"), &source];
+    let json: Value = serde_json::from_slice(&command(&[args[0], args[1], Path::new("--json")])).unwrap();
+    let faces = json[0]["faces"].as_array().unwrap();
+    assert!(faces.iter().any(|f| f["region"] == "maid.head.cheek-l" && f["planned_l"].is_number()));
+    assert!(faces.iter().all(|f| f.get("painted_l").is_none()));
+    let text = String::from_utf8(command(&args)).unwrap();
+    assert!(text.contains("yaw -25.00") && text.contains("planned L*"));
+
+    let under = dir.join("under.png");
+    image::RgbImage::from_pixel(144, 128, image::Rgb([16, 32, 48])).save(&under).unwrap();
+    let painted = dir.join("painted.png");
+    image::RgbImage::from_pixel(144, 128, image::Rgb([128, 128, 128])).save(&painted).unwrap();
+    let sheet = dir.join("sheet.png");
+    let output = command(&[
+        args[0],
+        args[1],
+        Path::new("--json"),
+        Path::new("--sheet"),
+        &sheet,
+        Path::new("--crop"),
+        Path::new("0,0,115,120"),
+        Path::new("--zoom"),
+        Path::new("3"),
+        Path::new("--under"),
+        &under,
+        Path::new("--painted"),
+        &painted,
+    ]);
+    let measured: Value = serde_json::from_slice(&output).unwrap();
+    for f in measured[0]["faces"].as_array().unwrap() {
+        if f["visible"].as_bool().unwrap() {
+            assert!((f["painted_l"].as_f64().unwrap() - 53.585).abs() < 0.01);
+        } else {
+            assert!(f["painted_l"].is_null());
+        }
+    }
+    let image = image::open(&sheet).unwrap().into_rgb8();
+    assert_eq!(image.dimensions(), (345, 360));
+    assert_eq!(image.get_pixel(0, 0).0, [16, 32, 48]);
+    assert!(image.pixels().any(|p| p.0 == [255, 0, 255]));
+    assert!(image.pixels().any(|p| p.0 == [128; 3]));
+
+    command(&[args[0], args[1], Path::new("--sheet"), &sheet]);
+    let image = image::open(&sheet).unwrap().into_rgb8();
+    assert_eq!(image.dimensions(), (288, 256));
+    assert_eq!(image.get_pixel(0, 0).0, [217, 210, 192]);
+    let failure = Command::new(env!("CARGO_BIN_EXE_brushwork-program")).args(args).arg("--painted").arg(&sheet).output().unwrap();
+    assert!(!failure.status.success() && String::from_utf8_lossy(&failure.stderr).contains("canvas size 144x128"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn figure_measures_feathered_pixel_coverage() {
+    let dir = directory("figure-coverage");
+    let source = dir.join("program.json");
+    let program = serde_json::json!({
+        "format":"brushwork-program/1","canvas":{"width":16,"height":16,"ground":"#000000"},"passes":[],
+        "figures":{"study":{"canon":{"name":"box","joints":[{"name":"root"}],"landmarks":{},"solids":[
+            {"name":"block","joint":"root","box":{"centre":[0,0,0],"size":[8,8,2]}}
+        ]},"place":{"at":[8,8],"scale":1},"feather":1}}
+    });
+    fs::write(&source, program.to_string()).unwrap();
+    let painted = dir.join("edge.png");
+    image::RgbImage::from_fn(16, 16, |x, _| image::Rgb(if x == 3 { [255; 3] } else { [0; 3] })).save(&painted).unwrap();
+    let output = command(&[Path::new("figure"), &source, Path::new("--json"), Path::new("--painted"), &painted]);
+    let report: Value = serde_json::from_slice(&output).unwrap();
+    let front = report[0]["faces"].as_array().unwrap().iter().find(|f| f["face"] == "front").unwrap();
+    // The white column is just outside the square. Only the feather admits any of its light.
+    let (mut total, mut white) = (0., 0.);
+    for y in 0..16 {
+        for x in 0..16 {
+            let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let dx = (4. - px).max(px - 12.);
+            let dy = (4. - py).max(py - 12.);
+            let d = if dx.max(dy) < 0. { -dx.max(dy) } else { -dx.max(0.).hypot(dy.max(0.)) };
+            let t = (0.5 + 0.5 * d).clamp(0., 1.);
+            let w = t * t * (3. - 2. * t);
+            total += w;
+            if x == 3 {
+                white += w;
+            }
+        }
+    }
+    assert!((front["painted_l"].as_f64().unwrap() - 100. * white / total).abs() < 1e-5);
+    assert!(front["planned_l"].is_null());
+    fs::remove_dir_all(dir).unwrap();
+}

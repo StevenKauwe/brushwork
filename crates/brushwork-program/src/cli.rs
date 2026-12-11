@@ -1,3 +1,6 @@
+mod figure;
+mod figure_sheet;
+
 use std::{
     env,
     ffi::OsString,
@@ -8,6 +11,7 @@ use std::{
 use crate::{
     Error, Focus, Program,
     color::{Palette, bytes},
+    figure::Construction,
     lint::lint,
     render::render_frames,
 };
@@ -16,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
 
-const USAGE: &str = "usage: brushwork-program render <program.json> <out.png> [--passes <dir>] [--reveal <dir> --frames N]\n       brushwork-program expand <program.json>\n       brushwork-program sheet <program.json> <out.png> [--height H]\n       brushwork-program lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]";
+const USAGE: &str = "usage: brushwork-program render <program.json> <out.png> [--passes <dir>] [--reveal <dir> --frames N]\n       brushwork-program expand <program.json>\n       brushwork-program sheet <program.json> <out.png> [--height H]\n       brushwork-program lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]\n       brushwork-program figure <program.json> [--json] [--sheet <out.png> [--under <image>] [--crop x0,y0,x1,y1] [--zoom N]] [--painted <image>]";
 
 fn positive(s: &OsString, flag: &str) -> Result<usize, Error> {
     s.to_str().and_then(|v| v.parse().ok()).filter(|&n| n > 0).ok_or_else(|| Error::at(flag, "expected a positive integer"))
@@ -38,6 +42,7 @@ pub fn run_cli() -> CliResult {
         (Some("sheet"), [out]) => sheet(&program, Path::new(out), 240)?,
         (Some("sheet"), [out, flag, height]) if flag == "--height" => sheet(&program, Path::new(out), u32::try_from(positive(height, "--height")?)?)?,
         (Some("lint"), options) => lint_program(&program, options)?,
+        (Some("figure"), options) => figure::run(&program, options)?,
         _ => return Err(USAGE.into()),
     }
     Ok(())
@@ -119,7 +124,7 @@ fn sheet(p: &Program, out: &Path, height: u32) -> CliResult {
     let thumb = ((u64::from(w) * u64::from(height) + u64::from(h) / 2) / u64::from(h)).max(1);
     let width = count.checked_mul(thumb + 8).and_then(|n| n.checked_sub(8)).and_then(|n| u32::try_from(n).ok()).ok_or("sheet width is too large")?;
     let thumb = thumb as u32;
-    let ground = bytes(Palette::new(&p.palette).color(&p.canvas.ground, "canvas.ground")?);
+    let ground = bytes(Palette::new(&Construction::new(p)?.palette).color(&p.canvas.ground, "canvas.ground")?);
     let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(3)).ok_or("sheet is too large")?;
     let mut data = Vec::new();
     data.try_reserve_exact(len)?;

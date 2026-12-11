@@ -1,8 +1,9 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use crate::{
     Brush, Brushstroke, Error, ExpandedPass, MAX_STROKES, Region, StrokeWidth, check_number, check_points, check_width,
     color::{Palette, hex},
+    figure::{Construction, Regions},
     generate,
     schema::{self, FORMAT, Item, Named, Pass, Program, RegionRef, Stroke},
 };
@@ -92,8 +93,12 @@ fn check_brush<B>(brush: &schema::Brush<B>, bend: Option<f32>, path: &str) -> Re
     Ok(())
 }
 
-/// The ground, the expanded passes, and each pass's item ends.
-pub(crate) type Resolved = ([f32; 3], Vec<ExpandedPass>, Vec<Vec<usize>>);
+pub(crate) struct Resolved<'a> {
+    pub ground: [f32; 3],
+    pub passes: Vec<ExpandedPass>,
+    pub item_ends: Vec<Vec<usize>>,
+    pub regions: Cow<'a, Regions>,
+}
 
 impl Program {
     pub fn validate(&self) -> Result<(), Error> {
@@ -105,11 +110,11 @@ impl Program {
     }
 
     pub(crate) fn resolve(&self) -> Result<([f32; 3], Vec<ExpandedPass>), Error> {
-        self.resolve_items().map(|(ground, passes, _)| (ground, passes))
+        self.resolve_items().map(|r| (r.ground, r.passes))
     }
 
     /// As `resolve`, with each pass's item ends: the number of strokes laid by its items so far, item by item.
-    pub(crate) fn resolve_items(&self) -> Result<Resolved, Error> {
+    pub(crate) fn resolve_items(&self) -> Result<Resolved<'_>, Error> {
         if self.format != FORMAT {
             return Err(Error::at("format", format!("expected {FORMAT:?}")));
         }
@@ -121,7 +126,8 @@ impl Program {
         for (key, value) in [("canvas.body", self.canvas.body), ("canvas.weave", self.canvas.weave), ("canvas.varnish", self.canvas.varnish)] {
             check_number(value, true, key, "expected a finite number")?;
         }
-        let mut names = Names { colors: Palette::new(&self.palette), brushes: &self.brushes, regions: &self.regions };
+        let construction = Construction::new(self)?;
+        let mut names = Names { colors: Palette::new(&construction.palette), brushes: &self.brushes, regions: &construction.regions };
         names.colors.validate()?;
         let ground = names.colors.color(&self.canvas.ground, "canvas.ground")?;
         for (name, brush) in &self.brushes {
@@ -157,7 +163,7 @@ impl Program {
             passes.push(ExpandedPass { name: pass.name.clone(), dry: pass.dry, strokes });
             item_ends.push(ends);
         }
-        Ok((ground, passes, item_ends))
+        Ok(Resolved { ground, passes, item_ends, regions: construction.regions })
     }
 
     pub fn expanded_program(&self) -> Program {
@@ -170,6 +176,7 @@ impl Program {
             palette: BTreeMap::new(),
             brushes: BTreeMap::new(),
             regions: BTreeMap::new(),
+            figures: BTreeMap::new(),
             passes: passes.into_iter().map(|p| Pass { name: p.name, dry: p.dry, items: p.strokes.into_iter().map(Item::from).collect() }).collect(),
         }
     }

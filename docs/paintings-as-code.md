@@ -111,6 +111,18 @@ Generators are for fields. Where the drawing is the point (an edge that turns a 
 bank), lay explicit `stroke`s with their own paths and widths: a few placed strokes carry a picture that thousands of
 scattered ones cannot.
 
+**Construct a head before painting it.** No lint can see drawing, and a face traced as a flat shape with lights laid
+on it reads as a mask. Place a `figures` entry ([program-format.md § Figures](program-format.md#figures)): fit the
+`loomis-head` canon to five to eight landmarks placed on the reference (eyes, brow, nose tip and mouth at weight 2;
+mouth corners; the chin at weight 0.5, since the bottom of a chin is a silhouette point that slides with the turn), and
+check the fit with `brushwork-program figure --sheet ... --under reference.jpg` at 2x: the face midline must run
+through the nose tip and the mouth. Give the light's direction and a `key` of the shadow, half-tone and light
+mixtures; the plan then keys every plane, with the half-tones between the light and the shadow in luminance, not in
+L*, so they come out lighter than a mixture halfway in L*. Paint with one family of strokes across the form, each
+taking its plane's colour (`maid.head.cheek-r`) at its start and `carry`ing the next plane's colour at its end. Strokes
+laid plane by plane along each plane print a faceted planes-model with hatched seams. `--painted` puts each plane's
+painted L* beside its planned value.
+
 ## Paint facts that are easy to miss
 
 - `width` is a stroke's body: its ends taper and its sides are soft, so strokes laid side by side at their nominal
