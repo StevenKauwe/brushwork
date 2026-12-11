@@ -78,6 +78,9 @@ fn check_brush<B>(brush: &schema::Brush<B>, bend: Option<f32>, path: &str) -> Re
     Ok(())
 }
 
+/// The ground, the expanded passes, and each pass's item ends.
+pub(crate) type Resolved = ([f32; 3], Vec<ExpandedPass>, Vec<Vec<usize>>);
+
 impl Program {
     pub fn validate(&self) -> Result<(), Error> {
         self.resolve().map(drop)
@@ -88,6 +91,11 @@ impl Program {
     }
 
     pub(crate) fn resolve(&self) -> Result<([f32; 3], Vec<ExpandedPass>), Error> {
+        self.resolve_items().map(|(ground, passes, _)| (ground, passes))
+    }
+
+    /// As `resolve`, with each pass's item ends: the number of strokes laid by its items so far, item by item.
+    pub(crate) fn resolve_items(&self) -> Result<Resolved, Error> {
         if self.format != FORMAT {
             return Err(Error::at("format", format!("expected {FORMAT:?}")));
         }
@@ -110,9 +118,11 @@ impl Program {
         }
 
         let mut passes = Vec::with_capacity(self.passes.len());
+        let mut item_ends = Vec::with_capacity(self.passes.len());
         let mut remaining = MAX_STROKES;
         for (p, pass) in self.passes.iter().enumerate() {
             let mut strokes = Vec::new();
+            let mut ends = Vec::with_capacity(pass.items.len());
             for (i, item) in pass.items.iter().enumerate() {
                 let path = format!("passes[{p}].items[{i}]");
                 let before = strokes.len();
@@ -128,10 +138,12 @@ impl Program {
                     Item::Scatter(scatter) => generate::Layout::Scatter(scatter).expand(&mut names, &format!("{path}.scatter"), remaining, &mut strokes)?,
                 }
                 remaining -= strokes.len() - before;
+                ends.push(strokes.len());
             }
             passes.push(ExpandedPass { name: pass.name.clone(), dry: pass.dry, strokes });
+            item_ends.push(ends);
         }
-        Ok((ground, passes))
+        Ok((ground, passes, item_ends))
     }
 
     pub fn expanded_program(&self) -> Program {

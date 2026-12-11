@@ -4,6 +4,13 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]` warns where a program
+  breaks a principle in the new docs/principles.md (the critical techniques, each with its values and evidence):
+  lights laid wet into open darker paint that still show dissolved, lights or the focus no thicker than the darks or
+  the rest, and broad `carry` strokes whose points are far enough apart to print rungs. It lays the program as
+  `render` does and reads the engine's paint state; each warning names a suggested fix and that fix's risk, and it
+  always exits 0. Additive: **no pixel changes** (the seven standard hash frames and the eight paintings render
+  byte-identically). `brushwork_program::lint`, `Focus`, `Report`, `Finding` and `Thickness` are new public items.
 - Broken paint breaks up continuously across the brush instead of into bristle-wide squares (paintings-C11). Each
   bristle used to read its own row of noise, so a dry-brush skip stopped dead at the bristle's side, and each
   bristle's tip ended at its own step: over set paint, at lift-off ends, in a knife's flecks and in a loaded brush's

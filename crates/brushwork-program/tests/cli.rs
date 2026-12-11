@@ -108,3 +108,14 @@ fn empty_painting_and_more_frames_than_strokes() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn lint_advises_and_exits_zero() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example.json");
+    let text = String::from_utf8(command(&[Path::new("lint"), &source])).unwrap();
+    assert!(text.starts_with("thickness: lights/darks "), "{text}");
+    let json: Value =
+        serde_json::from_slice(&command(&[Path::new("lint"), &source, Path::new("--focus"), Path::new("0,0,72,96"), Path::new("--json")])).unwrap();
+    assert!(json["findings"].is_array());
+    assert!(json["thickness"]["focus_over_rest"].as_f64().unwrap() > 0.);
+}
