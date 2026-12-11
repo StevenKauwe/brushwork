@@ -16,6 +16,7 @@ P=target/release/brushwork-program; I=target/release/impression
 $P render docs/paintings/<slug>/program.json r01.png      # prints strokes, render_ms, size, sha256
 $I compare docs/paintings/<slug>/reference.jpg r01.png --profile docs/handling/<painter>.json --json r01.json --diag r01-diag.png
 $P lint docs/paintings/<slug>/program.json --focus <region>   # advice: where the program breaks a principle
+$P figure program.json --drawn drawn.json --sheet s.png --under r01.png   # a head: the drawing check
 ```
 
 A first study, step by step: [quick-start.md](quick-start.md). What the engine can't do yet: [limits.md](limits.md).
@@ -238,7 +239,7 @@ painted L* beside its planned value.
 ## 2 · The loop
 
 ```
-plan → write the program → render → impression → lint → look → one revision → repeat
+plan → write the program → render → impression → lint (+ figure --drawn for a head) → look → one revision → repeat
 ```
 
 New here? [quick-start.md](quick-start.md) walks once through this loop on a small study.
@@ -253,6 +254,9 @@ New here? [quick-start.md](quick-start.md) walks once through this loop on a sma
 - **Look as well as measure.** Open the diagnostics image (reference | painting | heat map) every revision and the full
   painting every few. The metric points at where; you decide what. Look at 1:1 and at the score's working size
   (768 px wide, 0.64× for a 1200 px canvas), his beside yours: spots, rows and greyed hues that 1:1 hides show there.
+- **Check the drawing.** For a head, `brushwork-program figure --drawn points.json --sheet ... --under painting.png`
+  measures how far your painting's features sit from the construction (see *Construct a head* above). No other check
+  sees drawing; do it at the first render and after any revision that moves a feature.
 - **Better is judged by eye.** Look at 1:1 before calling a revision better. Record it with any component that
   fell first, before the ones that rose.
 - **Keep the better version.** Copy the program before a risky change (`program.r07.json`); if the change made the

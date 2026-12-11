@@ -19,7 +19,8 @@ A painting is a program (`brushwork-program/1` JSON). Start at [docs/quick-start
 start to finish), then [docs/paintings-as-code.md](docs/paintings-as-code.md) (the method),
 [docs/principles.md](docs/principles.md) (techniques), [docs/program-format.md](docs/program-format.md) (fields),
 [docs/handling/](docs/handling/) (painter profiles) and [docs/limits.md](docs/limits.md) (what the engine can't do yet).
-Tools: `brushwork-program render | expand | sheet | lint` and `impression compare | sample | grid`.
+Tools: `brushwork-program render | expand | sheet | lint | figure` and `impression compare | sample | grid`; a head is
+built with `figures` and checked with `figure --drawn`.
 
 ## Before every commit
 `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` (also with

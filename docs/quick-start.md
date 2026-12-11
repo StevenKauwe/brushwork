@@ -101,6 +101,37 @@ lights' load. Without `--focus`, lint warns that the whole picture's lights are 
 the lightest quarter is the sky, which the plan keeps thin, so that warning is declined. Lint's fixes are advice:
 judge each against the plan and at 1:1.
 
+## 6 · If there is a head: the drawing check
+
+No score sees drawing. For a face, construct the head and check your painting against it. A scratch program with a
+`figures` entry and no passes is enough; the canvas is the reference's size, so landmarks are its pixels:
+
+```json
+{"format": "brushwork-program/1",
+ "canvas": {"width": 1200, "height": 1336, "ground": "#8a7a62"},
+ "palette": {"shadow": "#5b3a2c", "half": "#a77c62", "light": "#e9cfae"},
+ "figures": {"maid": {"canon": "loomis-head",
+   "fit": {"brow": [687, 324, 2], "eye-r": [659, 338], "eye-l": [714, 351], "nose": [669, 378, 2],
+           "mouth": [667, 401, 2], "mouth-r": [652, 398], "mouth-l": [690, 404], "chin": [677, 429, 0.5]},
+   "light": {"from": [-0.34, 0.94, 0], "key": ["shadow", "half", "light"]}}},
+ "passes": []}
+```
+
+```sh
+M=docs/paintings/the-milkmaid
+$P figure head.json --sheet fit.png --under $M/reference.jpg --crop 600,280,780,460 --zoom 2
+$P figure head.json --drawn drawn.json --sheet drawn.png --under $M/painting.png --crop 600,280,780,460
+```
+
+The first fits the Loomis head to the landmarks placed on Vermeer's *Milkmaid* (rms 3.7 px, yaw -16, roll 12) and
+draws it over his painting: check that the face's midline runs through the nose and mouth. The second draws the same
+construction over our painting; `drawn.json` holds where our painting puts each feature,
+`{"maid": {"eye-r": [662, 342], "nose": [690, 372], "chin": [688, 432], ...}}`. It reports `drawing rms 16.2 px`: the
+nose is 21 px and the chin 23 px from where the head says, which is why our face reads as a flat mask. The fitted
+figure's regions (`maid.head.cheek-r`, ...) and planned L* per plane then guide the repaint:
+[paintings-as-code.md](paintings-as-code.md#1--plan-in-passes) and
+[program-format.md § Figures](program-format.md#figures).
+
 ## Next
 
 Loop as in [paintings-as-code § 2](paintings-as-code.md#2--the-loop): the stack's thickness; the lay-in's gaps,
