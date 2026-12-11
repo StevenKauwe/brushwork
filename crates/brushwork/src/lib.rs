@@ -2106,9 +2106,26 @@ fn paint_form_band(
     let (lo_c, hi_c) = (0.05 + 0.06 * soft, 0.22 + 0.1 * soft);
     // (and a light far off in the dark, a moon or a lamp, spreads a little of its light round it: halation)
     let lum = |c: [f32; 3]| 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    // A frame's big flat plane loses its edge in stretches (a slow noise along it, hung on the shape) where it meets
+    // paint close to it in value; between contrasting values the edge stays found. Only in the margin the strokes may
+    // run over: nothing changes in the paint inside the shape. (Done as wet pickup inside the shape, a gold
+    // reflection picked up the sea round it and went green; without the contrast, a navy sea bulged up into a yellow
+    // sky along its horizon.)
+    let lose = if layered {
+        (1.0 - smooth(0.3, 0.5, form)) * (1.0 - thin_k) * smooth(40.0 * z, 120.0 * z, thick) * (1.0 - mode.clean) * (1.0 - mode.model)
+    } else {
+        0.0
+    };
     let lost = |i: usize| {
         let glow = 0.7 * far * smooth(0.2, 0.45, lum(col) - lum(flat[i]));
-        ((1.0 - smooth(lo_c, hi_c, contrast(col, flat[i]))) * (0.5 + 0.5 * wet[i])).max(glow)
+        let base_loss = ((1.0 - smooth(lo_c, hi_c, contrast(col, flat[i]))) * (0.5 + 0.5 * wet[i])).max(glow);
+        if lose > 0.0 {
+            let (x, y) = ((i % WI) as f32, (i / WI) as f32);
+            let n = noise((x - c[0]) / (2.5 * width), (y - c[1]) / (2.5 * width), seed ^ 0x105E);
+            base_loss.max(smooth(0.55, 0.8, n) * 0.7 * lose * (1.0 - smooth(0.25, 0.5, contrast(col, flat[i]))))
+        } else {
+            base_loss
+        }
     };
     let Some((mask, o, sz)) = shape_mask_with(pts, grow.max(1.0), Some(&lost)) else {
         return;
@@ -2144,18 +2161,69 @@ fn paint_form_band(
     }
     // the colours of the form turning from the light, mixed once for the whole shape
     let shade_tab = scene().filter(|_| form > 0.0).map(|sc| ShadeTable::new(&sc.l, col));
-    let lit_at = |q: [f32; 2]| -> [f32; 3] {
-        match scene() {
-            Some(sc) => {
-                let lt = sc.l.towards(c);
-                let across = ((q[0] - c[0]) * -lt[0] + (q[1] - c[1]) * -lt[1]) / (small * 0.5).max(1.0);
-                match &shade_tab {
-                    Some(tab) => sc.turned(tab, col, across, form),
-                    None => col,
-                }
+    // A frame's flat plane turns in the light, and a frame's modelled form has a light edge and reflected light (see
+    // `lit_at`). By degrees of how far the shape is a form, and never for a light.
+    let plane_k = if layered { 1.5 * (1.0 - smooth(0.3, 0.7, form)) * (1.0 - mode.model) } else { 0.0 };
+    let form_k = if layered { smooth(0.5, 0.9, form) * (1.0 - mode.model) } else { 0.0 };
+    // The plane's extent along the light, its box, and how far it is a sky (wide and high in the picture: it changes
+    // by degrees as the camera moves, never in a step). From the whole outline, not the clamped box.
+    let plane = scene().filter(|_| plane_k > 0.0).map(|sc| {
+        let lt = sc.l.towards(c);
+        let (mut a0, mut a1) = (f32::MAX, f32::MIN);
+        let (mut b0, mut b1) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in pts {
+            let d = (p[0] - c[0]) * lt[0] + (p[1] - c[1]) * lt[1];
+            a0 = a0.min(d);
+            a1 = a1.max(d);
+            for k in 0..2 {
+                b0[k] = b0[k].min(p[k]);
+                b1[k] = b1[k].max(p[k]);
             }
-            None => col,
         }
+        let skyish = smooth(0.45, 0.7, (b1[0] - b0[0]) / WI as f32) * (1.0 - smooth(0.35, 0.55, c[1] / HI as f32));
+        (a0, a1, b0[1], b1[1], skyish)
+    });
+    let lit_at = |q: [f32; 2]| -> [f32; 3] {
+        let Some(sc) = scene() else {
+            return col;
+        };
+        let lt = sc.l.towards(c);
+        let across = ((q[0] - c[0]) * -lt[0] + (q[1] - c[1]) * -lt[1]) / (small * 0.5).max(1.0);
+        let mut out = match &shade_tab {
+            Some(tab) => sc.turned(tab, col, across, form),
+            None => col,
+        };
+        if let Some((a0, a1, top, bottom, skyish)) = plane {
+            // Lighter, and warmer in the key light's own colour, towards the light; value and warmth wander at the
+            // scale of the plane, not the stroke; a sky lightens towards its horizon. (Pushed towards "warm", a moonlit
+            // blue sky went purple: the light's own colour is the direction.)
+            let d = (q[0] - c[0]) * lt[0] + (q[1] - c[1]) * lt[1];
+            let s = (2.0 * (d - a0) / (a1 - a0).max(1.0) - 1.0).clamp(-1.0, 1.0);
+            let ext = (a1 - a0).max(thick);
+            let n1 = noise((q[0] - c[0]) / (0.45 * ext), (q[1] - c[1]) / (0.45 * ext), seed ^ 0x9A4E) - 0.5;
+            let n2 = noise((q[0] - c[0]) / (0.45 * ext), (q[1] - c[1]) / (0.45 * ext), seed ^ 0x9A4F) - 0.5;
+            let st = sc.l.strength;
+            let v = ((q[1] - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+            let horizon = skyish * v * v;
+            let lit = shifted(out, 1.0 + plane_k * (0.12 * st * s + 0.12 * n1) + 0.15 * plane_k * horizon, plane_k * 0.45 * n2);
+            let to_key = (0.3 * st * smooth(0.0, 1.0, s) + 0.15 * horizon) * plane_k;
+            out = std::array::from_fn(|i| (lit[i] + (lit[i] * (0.8 + 0.4 * sc.l.key[i]) - lit[i]) * to_key).clamp(0.0, 1.0));
+        }
+        if form_k > 0.0 {
+            // A light edge where the contour faces the light, and the light reflected into the shadow side near the
+            // contour (from what the form stands on and in): by value and the key's temperature, keeping the local
+            // colour. (Mixed with the key's colour, an orange owl went green under moonlight.)
+            let rim = 1.0 - smooth(0.0, 0.32, signed_depth(pts, q, thick) / (thick * 0.5).max(1.0));
+            let r = (q[0] - c[0]).hypot(q[1] - c[1]).max(1e-3);
+            let facing = ((q[0] - c[0]) * lt[0] + (q[1] - c[1]) * lt[1]) / r;
+            let edge = form_k * rim * smooth(0.15, 0.85, facing);
+            let bounce = form_k * rim * smooth(0.25, 0.9, -facing);
+            let key = sc.l.key;
+            let lifted = shifted(out, 1.0 + 0.6 * sc.l.strength, 6.0 * (key[0] - key[2]));
+            let warm = shifted(out, 1.22, 0.8);
+            out = std::array::from_fn(|i| out[i] + (lifted[i] - out[i]) * edge + (warm[i] - out[i]) * 0.7 * bounce);
+        }
+        out
     };
     // Block in first, lean (the photo painter's order, and a painter's): a broad flat laid thinly over the whole
     // shape in its own colour where it is (in its light), so the body strokes over it never leave the ground
@@ -2212,7 +2280,7 @@ fn paint_form_band(
         // A form being modelled is brushed round its edges; a flat plane of scenery is blocked in calmly in one
         // direction and only turns right at its edge. (The turn used to reach 1.6 brush widths in, up to 180 px:
         // every stroke of a big flat shape swung towards some edge and they crossed in a hatch all over it.)
-        // (a light's strokes follow its round edge too)
+        // (outside a frame a light's strokes follow its round edge too)
         let calm = (1.0 - form.clamp(0.0, 1.0)) * (1.0 - mode.model);
         let pull = (-(near / (width * (1.6 - 1.0 * calm))).powi(2)).exp();
         // A frame's strokes turn along the shape only near its edge, by how deep they sit in it (on a round form
@@ -2223,7 +2291,9 @@ fn paint_form_band(
         } else {
             pull
         };
-        let swirl = drift + turn_to * rim;
+        // A light's strokes (a moon) keep one calm direction over it, and the mask keeps it round: long straight
+        // strokes turning along a circle are chords, a patchwork of blocks. By degrees of how far it is a light.
+        let swirl = if layered { drift * (1.0 - 0.6 * mode.model) + turn_to * rim * (1.0 - mode.model) } else { drift + turn_to * rim };
         // Broken colour, the way a painter remixes as they go: value and warmth drift slowly across the area, and
         // each stroke differs a little from its neighbour. Lively on a subject, close in value in the distance (a
         // random jump from every stroke to the next made skies and big shapes a patchwork of dabs).
@@ -6046,6 +6116,62 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_is_lighter_towards_the_light() {
+        fn plane(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("plane");
+            r.paint("plane", &rect_pts(360.0, 600.0, 1200.0, 400.0), wash(rgb(0x4A7A3A)));
+        }
+        let film = Film::new("plane", 1.0, vec![Shot::new(0.0, "plane", plane)], "/nonexistent/plane/film");
+        let gradient = |dir| {
+            let _style = styled(Style { lighting: Some(PLAIN_LIGHT.from_dir(dir)), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            // Split the rectangle into thirds after insetting all four sides by 60 px.
+            let mut sum = 0.0;
+            for y in 660..940 {
+                let row = &colour[y * WI..(y + 1) * WI];
+                for (&left, &right) in row[420..780].iter().zip(&row[1140..1500]) {
+                    sum += f64::from(lum3(left)) - f64::from(lum3(right));
+                }
+            }
+            sum / (280.0 * 360.0)
+        };
+        let g = gradient([-1.0, 0.0]) - gradient([1.0, 0.0]);
+        // On the Mac CPU, G is 0.098779053828 with the plane turning in the light and 0.000000000000 with plane_k at zero.
+        assert!(
+            g > 0.049389526914,
+            "the plane is not lighter towards the light: moving the light across it shifted its left-minus-right luminance by only {g:.12}"
+        );
+    }
+
+    #[test]
+    fn a_form_catches_reflected_light_at_its_shadow_side() {
+        fn subject(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 260.0, 200.0, 32, 0.0), wash(rgb(0xB5652F)));
+        }
+        let _style = styled(Style { cast: &["subject"], lighting: Some(PLAIN_LIGHT.from_dir([-1.0, 0.0])), ..Style::DEFAULT });
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+        }
+        let film = Film::new("subject", 1.0, vec![Shot::new(0.0, "subject", subject)], "/nonexistent/subject/film");
+        let colour = paint_frame_colour(&film, 0.0, 1);
+        let mut sum = 0.0;
+        for y in 500..=580 {
+            let row = &colour[y * WI..(y + 1) * WI];
+            for (&rim, &inner) in row[1194..=1206].iter().zip(&row[1094..=1106]) {
+                sum += f64::from(lum3(rim)) - f64::from(lum3(inner));
+            }
+        }
+        let r = sum / (81.0 * 13.0);
+        // On the Mac CPU, R is 0.048616310895 with reflected light and 0.020893707291 with form_k at zero (2.33x: the
+        // form's turning already lifts its far rim a little); the threshold is halfway.
+        assert!(r > 0.034755009093, "the shadow side catches too little reflected light at its contour: rim minus interior {r:.12}");
+    }
+
+    #[test]
     fn a_shape_reaching_far_off_canvas_is_still_painted_where_it_shows() {
         // An iris wedge / whip streak: its centroid is thousands of pixels off screen, its visible part is not.
         let pts = vec![[300.0, 200.0], [700.0, 260.0], [4300.0, 2000.0], [-3000.0, 3800.0]];
@@ -6239,7 +6365,7 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0xC4B6_86E8_F4AE_F5D5));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0xC3BE_5018_F519_9231));
     }
 
     #[test]
