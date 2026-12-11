@@ -272,13 +272,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
         let ridge = 1.0 - s.marks + s.marks * sin((across - f32(b)) * PI);
         let lq = (half - abs(v)) / (0.10 * s.width + s.z);
         let lip = exp(-(lq * lq));
-        var streak = 0.0;
+        // each bristle's colour fades into its neighbour's over the bristle's last 2 px
+        let bc = u32(b + 1);
+        let n2 = hf(s.id ^ 0x55u, bc);
+        let n3 = hf(s.id ^ 0xAAu, bc);
+        let n4 = hf(s.id ^ 0x3Cu, bc);
+        let edge_w = smoothk(1.0 - 2.0 * s.nb / s.width, 1.0, across - f32(b));
+        var streak_b = 0.0;
         if (r3 < 0.22) {
-            streak = 0.6;
+            streak_b = 0.6;
         }
-        streak = streak * (0.5 + 0.5 * r4);
-        let pick = clamp(s.pickup * STEADY_PICKUP * (0.4 + 1.2 * r2) * (0.5 + whole), 0.0, 0.85);
-        let tone = 1.0 + 0.07 * (r4 - 0.5) + 0.03 * lip;
+        streak_b = streak_b * (0.5 + 0.5 * r4);
+        var streak_n = 0.0;
+        if (n3 < 0.22) {
+            streak_n = 0.6;
+        }
+        streak_n = streak_n * (0.5 + 0.5 * n4);
+        let streak = streak_b + edge_w * (streak_n - streak_b);
+        let r2c = r2 + edge_w * (n2 - r2);
+        let r4c = r4 + edge_w * (n4 - r4);
+        let pick = clamp(s.pickup * STEADY_PICKUP * (0.4 + 1.2 * r2c) * (0.5 + whole), 0.0, 0.85);
+        let tone = 1.0 + 0.07 * (r4c - 0.5) + 0.03 * lip;
         var c = vec3<f32>(0.0);
         if (s.pigment != 0u) {
             let at = pick / 0.85 * 8.0;

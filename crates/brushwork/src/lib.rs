@@ -1104,9 +1104,16 @@ impl Painting {
                 let ridge = 1.0 - marks + marks * ((across - b as f32) * std::f32::consts::PI).sin();
                 // paint squeezed out to the sides of the brush stands up in a lip
                 let lip = (-((half - v.abs()) / (0.10 * s.width + z)).powi(2)).exp();
-                let streak = if r3 < s.alt_share { 0.6 } else { 0.0 } * (0.5 + 0.5 * r4);
-                let pick = (s.pickup * STEADY_PICKUP * (0.4 + 1.2 * r2) * (0.5 + whole)).clamp(0.0, 0.85);
-                let tone = 1.0 + 0.07 * (r4 - 0.5) + 0.03 * lip;
+                // Each bristle's colour (its streak, pick-up, tone and wet mix) fades into its neighbour's over the
+                // last 2 px of the bristle, so a stroke's colour lanes stay distinct but never meet in a hard step:
+                // at a shallow angle a hard step reads as bristle-wide stairs along the stroke's side.
+                let [_, n2, n3, n4, _] = if (-1..=nbi).contains(&(b + 1)) { bristles[(b + 2) as usize] } else { bristle(b + 1) };
+                let edge_w = smooth(1.0 - 2.0 * nb / s.width, 1.0, across - b as f32);
+                let streak_of = |r3: f32, r4: f32| if r3 < s.alt_share { 0.6 } else { 0.0 } * (0.5 + 0.5 * r4);
+                let streak = streak_of(r3, r4) + edge_w * (streak_of(n3, n4) - streak_of(r3, r4));
+                let (r2c, r4c) = (r2 + edge_w * (n2 - r2), r4 + edge_w * (n4 - r4));
+                let pick = (s.pickup * STEADY_PICKUP * (0.4 + 1.2 * r2c) * (0.5 + whole)).clamp(0.0, 0.85);
+                let tone = 1.0 + 0.07 * (r4c - 0.5) + 0.03 * lip;
                 let mut c = [0.0f32; 3];
                 if pigment {
                     let at = pick / 0.85 * 8.0;
@@ -1137,7 +1144,7 @@ impl Painting {
                 });
                 if s.wet > 0.0 {
                     let [r, g, b, openness] = mix_from.expect("a wet stroke needs Painting::keep_wet first");
-                    let mut m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
+                    let mut m = (s.wet * openness * (0.55 + 0.45 * r2c)).min(0.9);
                     if m_px > 0.0 {
                         let t_side = ((v.abs() - (half - edge_soft)) / (edge_soft + m_px)).clamp(0.0, 1.0);
                         m += (0.9 - m).max(0.0) * t_side;
@@ -6853,9 +6860,9 @@ mod tests {
     #[test]
     fn a_new_canvas_paints_as_it_always_has() {
         // `Painting::new` stays 1920 x 1080 on its toned ground. The ground, lit, keeps its 0.5.0 fingerprint. The
-        // strokes and the dusk frame have new ones since their broken paint breaks up continuously (paintings-C11);
-        // the dusk frame's shapes are also blocked in without their cut-in band, and its owl throws no automatic
-        // shadow. (These are Linux x86_64 values, taken by CI; on macOS a few float functions round differently and
+        // strokes and the dusk frame have new ones since their broken paint breaks up continuously (paintings-C11)
+        // and their colour lanes fade into each other (paintings-C11b); the dusk frame's shapes are also blocked in
+        // without their cut-in band, and its owl throws no automatic shadow. (These are Linux x86_64 values, taken by CI; on macOS a few float functions round differently and
         // this test fails on every commit.)
         let (ground, painted) = {
             let _style = styled(Style::DEFAULT);
@@ -6874,7 +6881,7 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0x4547_FF9F_15EC_F942, 0x8234_00B2_9196_F944));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0x46D9_3330_0F20_6534, 0xFCD2_B0C0_8ACE_B7B1));
     }
 
     #[test]
@@ -7309,6 +7316,74 @@ mod tests {
         assert!(across < 0.217, "hard-step share across the stroke {across:.3}");
     }
 
+    // A Flat 27 laid at `angle` degrees across the middle of a 220 x 120 canvas, carrying a second colour, and the
+    // pixels well inside it (coverage above .98, so the stroke's own sides are left out).
+    fn lane_stroke(seed: u32, angle: f32) -> (Painting, Vec<bool>) {
+        let (w, h) = (220usize, 120usize);
+        let mut p = Painting::with_size(w, h, [0.85, 0.82, 0.77]);
+        p.keep_coverage();
+        let flat = Sweep { alt: [0.95, 0.62, 0.38], load: 0.8, ..Sweep::new(Tool::Flat, Width::Even(27.0), [0.80, 0.30, 0.16], seed) };
+        let (dx, dy) = (angle.to_radians().cos(), angle.to_radians().sin());
+        for s in sweep_path(&[[110.0 - 80.0 * dx, 60.0 - 80.0 * dy], [110.0 + 80.0 * dx, 60.0 + 80.0 * dy]], &flat) {
+            p.stroke(&s, None);
+        }
+        let inside = p.coverage().unwrap().iter().map(|&c| c > 0.98).collect();
+        (p, inside)
+    }
+
+    // Hard colour steps per 1000 pixels inside the stroke: neighbours (down the column) more than .03 apart in some
+    // channel while the pixels either side of the pair each stay within .008 of it: a step, not a gradient.
+    fn hard_colour_steps(seed: u32) -> f64 {
+        let (p, inside) = lane_stroke(seed, 8.0);
+        let w = p.size()[0];
+        let dist = |a: usize, b: usize| (0..3).map(|k| (p.col[a][k] - p.col[b][k]).abs()).fold(0.0, f32::max);
+        let (mut steps, mut area) = (0usize, 0usize);
+        for i in 2 * w..p.col.len() - 2 * w {
+            if !(inside[i - w] && inside[i] && inside[i + w] && inside[i + 2 * w]) {
+                continue;
+            }
+            area += 1;
+            steps += (dist(i, i + w) > 0.03 && dist(i - w, i) < 0.008 && dist(i + w, i + 2 * w) < 0.008) as usize;
+        }
+        1000.0 * steps as f64 / area as f64
+    }
+
+    #[test]
+    fn a_strokes_colour_lanes_meet_without_stairs() {
+        let _style = styled(Style::DEFAULT);
+        // Paintings-C11b: each bristle's own colour changed in one hard step at its side, so on a stroke laid at a
+        // shallow angle the lanes met the pixel grid as bristle-wide stairs. Hard colour steps per 1000 px inside a
+        // Flat 27 at 8 degrees, mean of 16 seeds: main 123.2, the 2 px fade 0.38: bar 61.8, halfway.
+        let steps = mean_share(hard_colour_steps);
+        assert!(steps < 61.8, "hard colour steps per 1000 px {steps:.3}");
+    }
+
+    // How far apart a stroke's colour lanes sit: the mean change of the row means between rows 3 px apart, inside a
+    // Flat 27 laid level (so its rows are its lanes).
+    fn lane_contrast(seed: u32) -> f64 {
+        let (p, inside) = lane_stroke(seed, 0.0);
+        let w = p.size()[0];
+        let rows: Vec<Option<[f64; 3]>> = (0..p.size()[1])
+            .map(|y| {
+                let px: Vec<usize> = (y * w + 50..y * w + 170).filter(|&i| inside[i]).collect();
+                (px.len() > 100).then(|| [0, 1, 2].map(|k| px.iter().map(|&i| f64::from(p.col[i][k])).sum::<f64>() / px.len() as f64))
+            })
+            .collect();
+        let pairs: Vec<f64> = rows.windows(4).filter_map(|r| Some((r[0]?, r[3]?))).map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).sum::<f64>()).collect();
+        pairs.iter().sum::<f64>() / pairs.len() as f64
+    }
+
+    #[test]
+    fn a_strokes_colour_lanes_stay_distinct() {
+        let _style = styled(Style::DEFAULT);
+        // Paintings-C11b's fade must not wash the lanes into one colour. Mean change between rows 3 px apart inside
+        // a level Flat 27, mean of 16 seeds: main .0823, the 2 px fade .0801, each bristle's colour blended into
+        // the next across the whole bristle .0693 (lanes washed out), one colour for every bristle .0037: bar .0747,
+        // halfway between the fade and the whole-bristle blend.
+        let lanes = mean_share(lane_contrast);
+        assert!(lanes > 0.0747, "lane contrast {lanes:.4}");
+    }
+
     fn knife_share(seed: u32) -> f64 {
         let mut p = Painting::with_size(360, 240, [0.16, 0.15, 0.13]);
         p.keep_coverage();
@@ -7478,8 +7553,8 @@ mod tests {
         for s in sweep_path(&[[4.0, 46.0], [252.0, 46.0]], &drag) {
             p.stroke(&s, None);
         }
-        // New fingerprint with the continuous breakup (paintings-C11).
-        assert_eq!(paint_fingerprint(&p), 0xe131_68a9_2f05_5ac8);
+        // New fingerprint with the colour-lane fade (paintings-C11b).
+        assert_eq!(paint_fingerprint(&p), 0xb980_1300_016c_1421);
     }
 
     #[test]
@@ -7488,8 +7563,8 @@ mod tests {
         let (mut p, touch) = dark_band_and_light_touch(0.0);
         p.dry();
         p.stroke(&Stroke { wet: 0.8, ..touch }, None);
-        // New fingerprint with the continuous breakup (paintings-C11).
-        assert_eq!(paint_fingerprint(&p), 0xc85c_4636_c637_60cb);
+        // New fingerprint with the colour-lane fade (paintings-C11b).
+        assert_eq!(paint_fingerprint(&p), 0x9434_e39c_4055_b7b3);
     }
 
     #[test]

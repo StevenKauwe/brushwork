@@ -27,7 +27,7 @@ Against `reference.png` at the profile's 20°:
 
 | colour | value | handling | overall |
 |---|---|---|---|
-| .351 | .506 | .801 | .557 |
+| .351 | .507 | .801 | .557 |
 
 `impression sample` puts the whole canvas at ΔE 1.3 from the reference's mean.
 

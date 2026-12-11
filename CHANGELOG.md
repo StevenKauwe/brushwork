@@ -11,6 +11,13 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   `render` does and reads the engine's paint state; each warning names a suggested fix and that fix's risk, and it
   always exits 0. Additive: **no pixel changes** (the seven standard hash frames and the eight paintings render
   byte-identically). `brushwork_program::lint`, `Focus`, `Report`, `Finding` and `Thickness` are new public items.
+- A stroke's colour lanes fade into each other instead of meeting in hard steps (paintings-C11b). Each bristle's own
+  colour (its share of the second colour, its pick-up, its tone and its wet mix) changed in one step at the bristle's
+  side, so on a stroke laid at a shallow angle the lanes met the pixel grid as bristle-wide stairs along the stroke's
+  sides and inside it. Now each bristle's colour fades into its neighbour's over the bristle's last 2 px. Hard colour
+  steps inside a Flat 27 at 8 degrees fall from 123 to 0.4 per 1000 px; the lanes stay distinct (lane contrast .082 ->
+  .080). This is an **intentional look change of every bristle brush stroke** (the knife has one bristle and is
+  unchanged); the GPU lays the same (strokes.wgsl). The checked-in paintings are re-rendered.
 - `Stroke::end`, `Sweep::end` and brushwork-program's knife field `end` (`Brush::end`, degrees): cut a stroke's ends
   straight, square or at an angle, both ends parallel and as soft as its sides, instead of the brush's own rounded,
   slanted landing and lift-off (paintings-B15). None (the default) keeps today's ends, so there are **no pixel
