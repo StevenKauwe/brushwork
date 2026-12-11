@@ -2,7 +2,9 @@
 
 A worked pass through [the method](paintings-as-code.md) on a small canvas: read the reference, plan, write a tiny
 program, render, compare, lint, look, revise once. Every command and number below was run on this repo. The finished
-program is [`quick-start/program.json`](quick-start/program.json) (1,966 strokes, about 0.2 s).
+program is [`quick-start/program.json`](quick-start/program.json) (1,966 strokes, about 0.2 s). Before your own
+first program, skim [Paint facts that are easy to miss](paintings-as-code.md#paint-facts-that-are-easy-to-miss) and
+[limits.md](limits.md): they are the mistakes earlier painters made.
 
 ## 0 · Build the tools and pick a profile
 
@@ -20,14 +22,17 @@ it (or crop the reference to the canvas's).
 
 ## 1 · Read the reference and measure it
 
-Measure the masses before choosing any colour. `sample` takes boxes `x0,y0,x1,y1` in the image's own pixels:
+Measure the masses before choosing any colour. `sample` takes boxes `x0,y0,x1,y1` (or `poly:x,y,x,y,...`) in the
+image's own pixels:
 
 ```sh
 $I sample $REF 0,0,1200,220 0,250,700,420 680,300,1080,600 0,560,1200,772 --clusters 3
 ```
 
 Sky L* 75, chroma 11; hills L* 48, chroma 2; big stack L* 51, chroma 19; field L* 55, chroma 8. Every mass is greyer
-than it looks. The plan, written into the program's `notes`:
+than it looks. To read coordinates off the reference, `$I grid $REF grid.png --width 600 --step 20` draws it at the
+canvas's width with a dashed line every 20 canvas px (every 100th doubled). The lines have no labels: count from the
+top left. The plan, written into the program's `notes`:
 - **First read**: two warm stacks against a cool band of hills at sunset; the eye goes to the big stack.
 - **Values**: light sky, middle field, darker hills and stacks.
 - **Colour families**: green-pink sky, violet-blue hills, rose-orange stacks, pink-grey field with green.
@@ -35,7 +40,8 @@ than it looks. The plan, written into the program's `notes`:
 
 ## 2 · Write the program
 
-Copy the profile's ground and pigments into `palette`, name each mixture for what it paints, take brushes from the
+Copy the profile's ground and pigments into `palette` (names with spaces and brackets, such as
+`French ultramarine (masstone)`, are valid palette keys, so copy them as they are), name each mixture for what it paints, take brushes from the
 profile, and trace the masses as `regions` (half the reference's coordinates, since the canvas is half size). Two
 passes, as the profile orders them:
 - **lay-in**: one `fill` per mass with the `lay-in flat` brush;
@@ -55,7 +61,8 @@ $I sample r02.png 0,0,600,110 340,190,540,300 0,300,600,386 --against $REF --clu
 $P lint docs/quick-start/program.json --focus "big stack"
 ```
 
-`--profile` sets the viewing angle (15 degrees for Monet). `sample --against` scales each box to the other image, so
+`--profile` sets the viewing angle (15 degrees for Monet). `compare` also prints the whole report on stdout; with
+`--json`, add `> /dev/null` and read `colour`, `value`, `handling` and `worst` from the file's top level. `sample --against` scales each box to the other image, so
 the boxes are in the painting's pixels. Open the `--diag` image every time: reference, painting and heat map side by
 side.
 
@@ -68,8 +75,20 @@ has pearl greys. Colour and value were both weakest, and both from one cause: th
 The revision greyed every mixture with a touch of its complement (viridian in the reds, madder in the greens and
 blues) and more white, aiming at the measured clusters; `"stack light"` became
 `[["lead white", 5], ["vermilion", 1], ["deep madder", 0.3], ["viridian", 0.2]]`. To check a mixture before
-rendering the painting, `expand` prints every resolved colour as hex; a scratch program with one stroke per mixture,
-one pass each named after it, puts each name beside its hex.
+rendering the painting, put the palette in a scratch program with one stroke per mixture, each in a pass named
+after it, and `expand` it:
+
+```json
+{"format": "brushwork-program/1", "canvas": {"width": 120, "height": 40, "ground": "#808080"},
+ "palette": {"...": "the program's palette"},
+ "passes": [
+  {"name": "stack light", "items": [{"stroke": {"seed": 1, "tool": "flat", "width": 30, "path": [[20, 5], [20, 35]], "color": "stack light"}}]},
+  {"name": "stack shadow", "items": [{"stroke": {"seed": 2, "tool": "flat", "width": 30, "path": [[60, 5], [60, 35]], "color": "stack shadow"}}]}
+ ]}
+```
+
+Paste the program's palette in. `$P expand swatches.json | grep -E '"name"|"color"'` prints each name over its hex (`stack light` is `#a36f67`);
+`render` it and `$I sample swatches.png 10,10,30,30 50,10,70,30` gives each one's L* as painted.
 
 Result: colour .30, value .48, handling .65; sky ΔE 5.8, stack 4.9. Handling fell .05, so the record leads with that
 drop. At 1:1 the touches were as legible as before and the field no longer read as candy, so the revision was kept.

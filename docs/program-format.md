@@ -41,7 +41,7 @@ All fields in a named brush are optional. A stroke or generator may name one wit
 | `load` | Amount of paint carried: its thickness. With `ridges` 1 the brush's relief scales with its width, × clamp(width / 40, 0.3, 1.5); level paint (`ridges` 0) stands 0.56 × load whatever the width | 1, from 0 to 4 |
 | `opacity` | Opacity of the deposited paint | 1, from 0 to 1 |
 | `pickup` | Strength of the carried pigment in the stroke | 0, from 0 to 2 |
-| `wet` | Fraction of open paint worked into the brush's paint | 0, from 0 to 1 |
+| `wet` | Fraction of open paint worked into the brush's paint. Paint stays open until the next pass with `dry`: everything laid earlier in the same pass, and in earlier passes since the last `dry`, is open | 0, from 0 to 1 |
 | `tooth` | Height at which a dry brush skims the relief | 0, from 0 to 2 |
 | `alt_share` | Fraction of bristles carrying the alternate colour | 0.22 (`ALT_SHARE`), from 0 to 1 |
 | `bend` | Curvature within each piece | 0, from −2 to 2. Scatter can sample a range |

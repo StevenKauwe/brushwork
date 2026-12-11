@@ -124,6 +124,14 @@ scattered ones cannot.
 - A `fill` keeps a cell only if the cell's centre is inside its region, and its cells jitter. Run a region past the
   canvas edge where the paint should reach it. For a lay-in that covers, use `spacing` about 0.45 x `width` and a
   load about 0.6, or two coats with different seeds.
+- **Paint stays open until a `dry` pass.** Everything laid earlier in the same pass (and in earlier passes since the
+  last `dry: true`) is open, so a later item with `wet` mixes into it: a light laid wet over the item before it in the
+  same pass turns to mud. Put a base or toning layer in its own pass and start the next with `dry: true`.
+- **A fraction of a part of a strong dark moves a pale mixture a long way.** Kubelka-Munk is not RGB: 0.1 part of
+  bone black in 3 white to 1 yellow ochre takes it from L* 76 to 50, and 0.6 viridian with 0.8 vermilion in 20 white turns a pink
+  green. Start darks and complements at 0.1-0.3 parts and check each mixture's hex before painting.
+- **Small dabs**: a short flat or filbert dab prints a rounded square ([limits.md](limits.md), C11c); use a `round`
+  (with `softness`) for small soft touches.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it ([principles.md § Edges](principles.md#edges)).
   Wet touches also spread wider than their width (the melt), so a small wet mark swells a little: check small marks
   at 1:1.
