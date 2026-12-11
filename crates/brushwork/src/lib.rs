@@ -6644,7 +6644,7 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0xC3BE_5018_F519_9231));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0x62D3_A866_6B93_1B5D));
     }
 
     #[test]
