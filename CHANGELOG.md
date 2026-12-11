@@ -41,11 +41,22 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   A cast form has a light edge where it faces the light and reflected light round its shadow side. A light's strokes
   (a moon) keep one calm direction. A big plane's edge is lost in stretches where it meets paint close to it in
   value. The photo painters are byte-identical.
+- **Oil pixel changes (films):** A frame's colour follows its light. Cast shadows are glazed in the ambient light's
+  hue (cool under a blue sky, violet at sunset) even with a neutral grey shadow pigment. A cast form turns in
+  temperature: its lit side towards the key light's hue, its shadow side towards the ambient's, at the paint's own
+  value, while darks and small, distant forms keep their colour. A frame's strokes break their colour from stroke to stroke more boldly. The
+  photo painters are byte-identical.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**
 - `paint_frame_revealed` / `paint_frame_async_revealed` show a frame as it is painted, in even steps through its
   shapes. The canvas page shows its painting being painted. **No pixel changes** to finished frames.
+- The canvas page's Stroke tool lays one brushstroke per drag (small, medium or large filbert), in its place among
+  the shapes. The page keeps the program format's `Brushstroke` and paints it with the new public
+  `Brushstroke::lay`, on the CPU and the GPU. `paint_frame_revealed` and `paint_frame_async_revealed` take an
+  optional inner `PaintObserver`, whose paint shows in the step it is laid in. `brushwork-program`'s PNG, hashing
+  and CLI dependencies sit behind its default `cli` feature; the page builds without them. **No pixel changes** to
+  anything painted without strokes.
 
 ## Known, for 0.7
 

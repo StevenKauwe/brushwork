@@ -1,4 +1,4 @@
-//! The page: lay down flat shapes with a finger or the mouse, then Paint hands them to the worker, which paints
+//! The page: draw shapes and strokes with a finger or the mouse, then Paint hands them to the worker, which paints
 //! them in oil, on the GPU where the browser offers WebGPU, else on the CPU. The canvas says where it is in
 //! `data-state` (`flat`, `painting`, `painted`), how long the last painting took in `data-paint-ms` and what laid
 //! its strokes in `data-paint-backend` (`gpu` or `cpu`); the small `#backend` label over the canvas says the same to
@@ -9,12 +9,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use brushwork_kit::{Col, rgb};
+use brushwork_program::StrokeWidth;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, Document, HtmlCanvasElement, HtmlElement, ImageData, MessageEvent, PointerEvent, Worker, WorkerOptions, WorkerType};
 
-use crate::scene::{self, FROM, Kind, LIGHTS, LINEN, PALETTE, Shape};
+use crate::scene::{self, FROM, Kind, LIGHTS, LINEN, Mark, PALETTE, Shape};
 use crate::stabilize;
+
+const BRUSHES: [(&str, f64); 3] = [("small", 12.0), ("medium", 24.0), ("large", 48.0)];
 
 struct App {
     doc: Document,
@@ -23,18 +26,20 @@ struct App {
     worker: Worker,
     w: usize,
     h: usize,
-    shapes: Vec<Shape>,
-    /// the shape being drawn: the pointer's samples, `[x, y, time in ms]` in canvas pixels, as they came
+    marks: Vec<Mark>,
+    /// the pointer's samples, `[x, y, time in ms]` in canvas pixels, as they came
     drawing: Option<Vec<[f64; 3]>>,
     col: Col,
     subject: bool,
     outline: bool,
     /// the next shape is a cast shadow or a glowing light
     kind: Kind,
+    stroke: bool,
+    brush: usize,
     light: scene::Light,
     seed: u32,
     painted: Option<ImageData>,
-    /// the painting is of the shapes as they are now
+    /// the painting is of the marks as they are now
     fresh: bool,
     show_painted: bool,
     busy: bool,
@@ -58,14 +63,8 @@ impl App {
     fn draw_flat(&self) {
         self.ctx.set_fill_style_str(&format!("#{LINEN:06x}"));
         self.ctx.fill_rect(0.0, 0.0, self.w as f64, self.h as f64);
-        // the shape being drawn, calmed as it will be kept (its end stays on the pen)
-        let live = self.drawing.as_ref().map(|d| stabilize::path(d, self.unit(), false));
-        let mut all: Vec<(&[[f64; 2]], Col, bool, Kind)> = self.shapes.iter().map(|s| (s.pts.as_slice(), s.col, s.outline, s.kind)).collect();
-        if let Some(d) = &live {
-            all.push((d.as_slice(), self.col, self.outline, self.kind));
-        }
-        for (pts, col, outline, kind) in all {
-            let Some(first) = pts.first() else { continue };
+        let shape = |pts: &[[f64; 2]], col, outline, kind| {
+            let Some(first) = pts.first() else { return };
             self.ctx.begin_path();
             self.ctx.move_to(first[0], first[1]);
             for p in &pts[1..] {
@@ -84,6 +83,38 @@ impl App {
                 self.ctx.set_stroke_style_str("#2a2420");
                 self.ctx.set_line_width(1.5);
                 self.ctx.stroke();
+            }
+        };
+        let stroke = |pts: &mut dyn Iterator<Item = [f64; 2]>, col, width| {
+            let Some([x, y]) = pts.next() else { return };
+            self.ctx.begin_path();
+            self.ctx.move_to(x, y);
+            for [x, y] in pts {
+                self.ctx.line_to(x, y);
+            }
+            self.ctx.save();
+            self.ctx.set_line_cap("round");
+            self.ctx.set_line_join("round");
+            self.ctx.set_line_width(width);
+            self.ctx.set_stroke_style_str(&hex(col));
+            self.ctx.stroke();
+            self.ctx.restore();
+        };
+        for mark in &self.marks {
+            match mark {
+                Mark::Shape(s) => shape(&s.pts, s.col, s.outline, s.kind),
+                Mark::Stroke(s) => {
+                    let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
+                    stroke(&mut s.path.iter().map(|p| p.map(f64::from)), s.color.map(|c| f64::from(c) * 255.0), f64::from(width));
+                }
+            }
+        }
+        if let Some(raw) = &self.drawing {
+            let path = stabilize::path(raw, self.unit(), false);
+            if self.stroke {
+                stroke(&mut path.into_iter(), self.col, BRUSHES[self.brush].1);
+            } else {
+                shape(&path, self.col, self.outline, self.kind);
             }
         }
     }
@@ -109,7 +140,7 @@ impl App {
         }
         for id in ["paint", "reseed"] {
             if let Some(b) = el(&self.doc, id) {
-                let _ = b.toggle_attribute_with_force("disabled", self.busy || self.shapes.is_empty());
+                let _ = b.toggle_attribute_with_force("disabled", self.busy || self.marks.is_empty());
             }
         }
     }
@@ -125,12 +156,12 @@ impl App {
     }
 
     fn paint(&mut self) {
-        if self.busy || self.shapes.is_empty() {
+        if self.busy || self.marks.is_empty() {
             return;
         }
         self.busy = true;
         let msg = js_sys::Array::new();
-        msg.push(&js_sys::Float32Array::from(scene::encode(&self.shapes).as_slice()));
+        msg.push(&js_sys::Float32Array::from(scene::encode(&self.marks).as_slice()));
         msg.push(&JsValue::from_f64(self.seed as f64));
         msg.push(&JsValue::from_f64(self.w as f64));
         msg.push(&JsValue::from_f64(self.h as f64));
@@ -222,12 +253,14 @@ pub fn app_start() -> Result<(), JsValue> {
         worker: worker.clone(),
         w,
         h,
-        shapes: scene::sample(w as f64, h as f64),
+        marks: scene::sample(w as f64, h as f64),
         drawing: None,
         col: rgb(PALETTE[3]),
         subject: true,
         outline: false,
         kind: Kind::Plain,
+        stroke: false,
+        brush: 1,
         light: scene::Light::default(),
         seed: 1,
         painted: None,
@@ -348,14 +381,33 @@ pub fn app_start() -> Result<(), JsValue> {
     });
     click(&doc, "shadow", &app, |a| {
         a.kind = if a.kind == Kind::Shadow { Kind::Plain } else { Kind::Shadow };
+        a.stroke = false;
+        set_pressed(&a.doc, "stroke", false);
         set_pressed(&a.doc, "shadow", a.kind == Kind::Shadow);
         set_pressed(&a.doc, "glow", a.kind == Kind::Glow);
         a.show();
     });
     click(&doc, "glow", &app, |a| {
         a.kind = if a.kind == Kind::Glow { Kind::Plain } else { Kind::Glow };
+        a.stroke = false;
+        set_pressed(&a.doc, "stroke", false);
         set_pressed(&a.doc, "shadow", a.kind == Kind::Shadow);
         set_pressed(&a.doc, "glow", a.kind == Kind::Glow);
+        a.show();
+    });
+    click(&doc, "stroke", &app, |a| {
+        a.stroke = !a.stroke;
+        a.kind = Kind::Plain;
+        set_pressed(&a.doc, "stroke", a.stroke);
+        set_pressed(&a.doc, "shadow", false);
+        set_pressed(&a.doc, "glow", false);
+        a.show();
+    });
+    click(&doc, "brush", &app, |a| {
+        a.brush = (a.brush + 1) % BRUSHES.len();
+        if let Some(b) = el(&a.doc, "brush") {
+            b.set_text_content(Some(&format!("Brush: {}", BRUSHES[a.brush].0)));
+        }
         a.show();
     });
     let light_text = |a: &App| {
@@ -382,21 +434,21 @@ pub fn app_start() -> Result<(), JsValue> {
         }
     });
     click(&doc, "undo", &app, |a| {
-        a.shapes.pop();
+        a.marks.pop();
         a.fresh = false;
         a.show_painted = false;
         a.show();
     });
     click(&doc, "clear", &app, |a| {
-        a.shapes.clear();
+        a.marks.clear();
         a.painted = None;
         a.fresh = false;
         a.show_painted = false;
-        a.status("Draw shapes, then Paint.", None);
+        a.status("Draw a shape or stroke, then Paint.", None);
         a.show();
     });
     click(&doc, "sample", &app, |a| {
-        a.shapes = scene::sample(a.w as f64, a.h as f64);
+        a.marks = scene::sample(a.w as f64, a.h as f64);
         a.fresh = false;
         a.show_painted = false;
         a.show();
@@ -412,7 +464,7 @@ pub fn app_start() -> Result<(), JsValue> {
         a.show();
     });
 
-    // drawing: press, drag round a shape, let go
+    // drawing: press, drag, let go
     let target: &web_sys::EventTarget = canvas.as_ref();
     on::<PointerEvent>(target, "pointerdown", &app, |a, e| {
         e.prevent_default();
@@ -453,15 +505,36 @@ pub fn app_start() -> Result<(), JsValue> {
     for kind in ["pointerup", "pointercancel"] {
         on::<PointerEvent>(target, kind, &app, |a, _e| {
             let Some(raw) = a.drawing.take() else { return };
-            let d = stabilize::outline(&raw, a.unit());
-            let n = d.len();
-            let area = (0..n).map(|i| d[i][0] * d[(i + 1) % n][1] - d[(i + 1) % n][0] * d[i][1]).sum::<f64>().abs() / 2.0;
-            if n >= 3 && area > 30.0 {
-                let id = a.shapes.iter().map(|s| s.id).max().unwrap_or(0) + 1;
-                a.shapes.push(Shape { col: a.col, subject: a.subject && a.kind == Kind::Plain, outline: a.outline, kind: a.kind, id, pts: d });
+            let mark = if a.stroke {
+                let path = stabilize::path(&raw, a.unit(), false);
+                let length: f64 = path.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
+                (path.len() >= 2 && length >= 4.0).then(|| {
+                    let seed = (js_sys::Math::random() * (f64::from(u32::MAX) + 1.0)) as u32;
+                    Mark::Stroke(scene::stroke(a.col, BRUSHES[a.brush].1, seed, path))
+                })
+            } else {
+                let d = stabilize::outline(&raw, a.unit());
+                let n = d.len();
+                let area = (0..n).map(|i| d[i][0] * d[(i + 1) % n][1] - d[(i + 1) % n][0] * d[i][1]).sum::<f64>().abs() / 2.0;
+                (n >= 3 && area > 30.0).then(|| {
+                    let id = a
+                        .marks
+                        .iter()
+                        .filter_map(|m| match m {
+                            Mark::Shape(s) => Some(s.id),
+                            Mark::Stroke(_) => None,
+                        })
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    Mark::Shape(Shape { col: a.col, subject: a.subject && a.kind == Kind::Plain, outline: a.outline, kind: a.kind, id, pts: d })
+                })
+            };
+            if let Some(mark) = mark {
+                a.marks.push(mark);
                 a.fresh = false;
                 a.show_painted = false;
-                a.status("Draw more shapes, or Paint.", None);
+                a.status("Draw another mark, or Paint.", None);
             }
             a.show();
         });
