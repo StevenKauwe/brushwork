@@ -287,8 +287,9 @@ pub struct Painting {
     sweeps: u32,
     /// The `part` ident of the last stroke laid, while paint is kept wet.
     last_ident: Option<u32>,
-    /// Colour and openness at each pixel just before the sweep in `opened_by` first painted it.
-    before_sweep: Option<Vec<[f32; 4]>>,
+    /// For the sweep in `opened_by`, `[r, g, b, open, alpha, covered]` holds the colour, openness and layer alpha
+    /// (0 without `keep_coverage`) before its first touch, and the greatest coverage its pieces have laid so far.
+    before_sweep: Option<Vec<[f32; 6]>>,
     /// Where the canvas sits on a larger one it is a window onto (`with_origin`): its weave is that one's.
     origin: [usize; 2],
 }
@@ -549,14 +550,16 @@ impl Painting {
         self.coverage.as_ref().map(|c| &c.a[..])
     }
 
-    /// Keep track of wet paint from here on. Paint already on the canvas counts as set. Like `keep_coverage`,
-    /// this is opt-in, changes no pixels by itself and is kept by CPU strokes only.
+    /// Keep the state of the paint from here on, including which paint is still open and which sweep laid it.
+    /// Each piece works into the paint from before its sweep, and overlapping pieces cover a pixel once.
+    /// Paint already on the canvas counts as set. Like `keep_coverage`, this changes no pixels by itself
+    /// and is kept by CPU strokes only.
     pub fn keep_wet(&mut self) {
         self.open = Some(vec![0.0; self.col.len()]);
         self.opened_by = Some(vec![0; self.col.len()]);
         self.sweeps = 0;
         self.last_ident = None;
-        self.before_sweep = Some(vec![[0.0; 4]; self.col.len()]);
+        self.before_sweep = Some(vec![[0.0; 6]; self.col.len()]);
     }
 
     /// End the session by setting all open paint kept by `keep_wet`. The next stroke goes onto dry paint.
@@ -970,14 +973,15 @@ impl Painting {
                 }
                 let mix_from = wet_paint.as_mut().map(|((open, opened_by), before_sweep)| {
                     let [r, g, b] = self.col[i];
-                    let here = [r, g, b, open[i]];
                     if let Some(tag) = sweep_tag {
                         if opened_by[i] != tag {
-                            before_sweep[i] = here;
+                            let alpha = self.coverage.as_ref().map_or(0.0, |cv| cv.a[i]);
+                            before_sweep[i] = [r, g, b, open[i], alpha, 0.0];
                         }
-                        before_sweep[i]
+                        let [r, g, b, openness, ..] = before_sweep[i];
+                        [r, g, b, openness]
                     } else {
-                        here
+                        [r, g, b, open[i]]
                     }
                 });
                 if s.wet > 0.0 {
@@ -988,15 +992,33 @@ impl Painting {
                     }
                 }
                 let cover = a * s.opacity;
-                for k in 0..3 {
-                    self.col[i][k] += (c[k] - self.col[i][k]) * cover;
-                }
-                if let Some(cv) = self.coverage.as_mut() {
-                    cv.a[i] += (1.0 - cv.a[i]) * cover;
-                }
-                if let Some(((open, opened_by), _)) = wet_paint.as_mut() {
-                    open[i] += (1.0 - open[i]) * cover;
-                    opened_by[i] = sweep_tag.unwrap_or(0);
+                match (sweep_tag, wet_paint.as_mut()) {
+                    (Some(tag), Some(((open, opened_by), before_sweep))) => {
+                        // Overlapping pieces lay one coat over the paint that was here before this sweep.
+                        let [br, bg, bb, base_open, base_alpha, covered] = before_sweep[i];
+                        let total = covered.max(cover);
+                        for (k, base) in [br, bg, bb].into_iter().enumerate() {
+                            self.col[i][k] = base + (c[k] - base) * total;
+                        }
+                        if let Some(cv) = self.coverage.as_mut() {
+                            cv.a[i] = base_alpha + (1.0 - base_alpha) * total;
+                        }
+                        open[i] = base_open + (1.0 - base_open) * total;
+                        before_sweep[i][5] = total;
+                        opened_by[i] = tag;
+                    }
+                    (_, wet_paint) => {
+                        for k in 0..3 {
+                            self.col[i][k] += (c[k] - self.col[i][k]) * cover;
+                        }
+                        if let Some(cv) = self.coverage.as_mut() {
+                            cv.a[i] += (1.0 - cv.a[i]) * cover;
+                        }
+                        if let Some(((open, opened_by), _)) = wet_paint {
+                            open[i] += (1.0 - open[i]) * cover;
+                            opened_by[i] = sweep_tag.unwrap_or(0);
+                        }
+                    }
                 }
                 // thickness: most where the loaded brush lands, least where it lifts; a new stroke flattens what it crosses
                 let lay = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + lips * lip) * knife_k * size_k * ridge_k;
@@ -6528,16 +6550,22 @@ mod tests {
         assert!(high < low, "mean coverage at low tooth {low}, high tooth {high}");
     }
 
-    fn blue_band_and_yellow_stroke() -> (Painting, Stroke) {
+    fn blue_band(keep_wet: bool) -> Painting {
         let mut p = Painting::with_size(192, 120, CREAM);
         p.keep_coverage();
-        p.keep_wet();
+        if keep_wet {
+            p.keep_wet();
+        }
         let blue = Sweep::new(Tool::Flat, Width::Even(44.0), [0.20, 0.40, 0.82], 19);
         for s in sweep_path(&[[96.0, -6.0], [96.0, 126.0]], &blue) {
             p.stroke(&s, None);
         }
+        p
+    }
+
+    fn blue_band_and_yellow_stroke() -> (Painting, Stroke) {
         let yellow = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(22.0), [0.98, 0.78, 0.04], 23) };
-        (p, sweep_path(&[[6.0, 60.0], [186.0, 60.0]], &yellow)[0])
+        (blue_band(true), sweep_path(&[[6.0, 60.0], [186.0, 60.0]], &yellow)[0])
     }
 
     #[test]
@@ -6571,24 +6599,21 @@ mod tests {
         assert_eq!(into.coverage(), into.open_paint());
     }
 
-    #[test]
-    fn a_wet_sweeps_joints_do_not_show() {
-        let _style = styled(Style::DEFAULT);
-        let (mut into, _) = blue_band_and_yellow_stroke();
-        let (mut over, _) = blue_band_and_yellow_stroke();
-        let yellow = Sweep { wet: 0.7, ..Sweep::new(Tool::Flat, Width::Even(30.0), [0.98, 0.78, 0.04], 23) };
+    // Joint contrast, side contrast and green excess to the left of the joint, all over the blue band.
+    fn yellow_sweep_contrasts(keep_wet: bool, wet: f32, opacity: f32) -> (f32, f32, f32) {
+        let mut p = blue_band(keep_wet);
+        let yellow = Sweep { wet, opacity, ..Sweep::new(Tool::Flat, Width::Even(30.0), [0.98, 0.78, 0.04], 23) };
         let pieces = sweep_path(&[[6.0, 60.0], [96.0, 60.0], [186.0, 60.0]], &yellow);
         let [first, second] = pieces.as_slice() else { panic!("expected two pieces") };
         let first_end = first.c[0] + first.len / 2.0;
         let second_start = second.c[0] - second.len / 2.0;
         let joint = ((first_end + second_start) / 2.0).round() as usize;
         for s in &pieces {
-            into.stroke(s, None);
-            over.stroke(&Stroke { wet: 0.0, ..*s }, None);
+            p.stroke(s, None);
         }
 
-        // Average the same middle bristles at the overlap and on either side, all over open blue.
-        let mean = |p: &Painting, x: usize| {
+        // Average the same middle bristles at the overlap and on either side.
+        let mean = |x: usize| {
             let w = p.size()[0];
             let mut sum = [0.0; 3];
             for y in 54..66 {
@@ -6600,20 +6625,29 @@ mod tests {
             }
             sum.map(|v| v / (12.0 * 4.0))
         };
-        let left = mean(&into, joint - 12);
-        let right = mean(&into, joint + 12);
-        let middle = mean(&into, joint);
+        let left = mean(joint - 12);
+        let right = mean(joint + 12);
+        let middle = mean(joint);
         let side_mean = std::array::from_fn(|k| (left[k] + right[k]) / 2.0);
-        let joint_contrast = contrast(middle, side_mean);
-        let side_contrast = contrast(left, right);
-        let green = |[r, g, b]: [f32; 3]| g - r.max(b);
-        let wet_green = green(left);
-        let dry_green = green(mean(&over, joint - 12));
+        (contrast(middle, side_mean), contrast(left, right), left[1] - left[0].max(left[2]))
+    }
+
+    #[test]
+    fn a_wet_sweeps_joints_do_not_show() {
+        let _style = styled(Style::DEFAULT);
+        let (joint_contrast, side_contrast, wet_green) = yellow_sweep_contrasts(true, 0.7, 1.0);
+        let (_, _, dry_green) = yellow_sweep_contrasts(true, 0.0, 1.0);
         assert!(wet_green > dry_green + 0.1, "green excess over blue was {wet_green:.6} wet and {dry_green:.6} dry");
-        assert!(
-            joint_contrast <= side_contrast + 0.01,
-            "at x={joint} joint contrast {joint_contrast:.6}, side contrast {side_contrast:.6}, joint RGB {middle:?}, side mean {side_mean:?}, green excess {wet_green:.6} wet / {dry_green:.6} dry"
-        );
+        assert!(joint_contrast <= side_contrast + 0.01, "joint contrast {joint_contrast:.6}, side contrast {side_contrast:.6}");
+    }
+
+    #[test]
+    fn a_thin_sweeps_joints_do_not_show() {
+        let _style = styled(Style::DEFAULT);
+        let (joint, sides, _) = yellow_sweep_contrasts(true, 0.0, 0.5);
+        let (untracked_joint, untracked_sides, _) = yellow_sweep_contrasts(false, 0.0, 0.5);
+        assert!(untracked_joint > untracked_sides + 0.05, "untracked joint contrast {untracked_joint:.6}, side contrast {untracked_sides:.6}");
+        assert!(joint <= sides + 0.01, "tracked joint contrast {joint:.6}, side contrast {sides:.6}");
     }
 
     #[test]
@@ -6696,26 +6730,41 @@ mod tests {
 
     #[test]
     fn the_new_fields_at_their_defaults_lay_the_same_paint() {
+        // wet, tooth and alt_share at their defaults lay exactly the paint they always did; and keeping wet paint
+        // changes nothing for a sweep that never overlaps itself (its overlapping pieces are covered once: see
+        // a_thin_sweeps_joints_do_not_show).
         let _style = styled(Style::DEFAULT);
-        let mut plain = Painting::with_size(192, 96, CREAM);
-        let mut kept = Painting::with_size(192, 96, CREAM);
-        assert!(plain.open_paint().is_none());
-        kept.body = 0.4;
-        kept.keep_wet();
         let path = [[6.0, 18.0], [68.0, 62.0], [124.0, 36.0], [186.0, 78.0]];
-        for (tool, col, id) in [(Tool::Flat, [0.16, 0.34, 0.62], 11), (Tool::Filbert, [0.82, 0.38, 0.15], 23)] {
-            let sweep = Sweep::new(tool, Width::Even(16.0 + id as f32), col, id);
-            assert_eq!((sweep.alt_share, sweep.tooth, sweep.wet), (0.22, 0.0, 0.0));
-            for s in sweep_path(&path, &sweep) {
-                plain.stroke(&s, None);
+        let lay = |p: &mut Painting, path: &[[f32; 2]], explicit: bool| {
+            for (tool, col, id) in [(Tool::Flat, [0.16, 0.34, 0.62], 11), (Tool::Filbert, [0.82, 0.38, 0.15], 23)] {
+                let sweep = Sweep::new(tool, Width::Even(16.0 + id as f32), col, id);
+                assert_eq!((sweep.alt_share, sweep.tooth, sweep.wet), (0.22, 0.0, 0.0));
+                let sweep = if explicit { Sweep { alt_share: ALT_SHARE, tooth: 0.0, wet: 0.0, ..sweep } } else { sweep };
+                for s in sweep_path(path, &sweep) {
+                    p.stroke(&s, None);
+                }
             }
-            for s in sweep_path(&path, &Sweep { alt_share: ALT_SHARE, tooth: 0.0, wet: 0.0, ..sweep }) {
-                kept.stroke(&s, None);
-            }
-        }
+        };
+        let same = |a: &Painting, b: &Painting| {
+            bytemuck::cast_slice::<_, u8>(&a.col) == bytemuck::cast_slice::<_, u8>(&b.col)
+                && bytemuck::cast_slice::<_, u8>(&a.thick) == bytemuck::cast_slice::<_, u8>(&b.thick)
+        };
+        let mut plain = Painting::with_size(192, 96, CREAM);
+        let mut explicit = Painting::with_size(192, 96, CREAM);
+        assert!(plain.open_paint().is_none());
+        explicit.body = 0.4;
+        lay(&mut plain, &path, false);
+        lay(&mut explicit, &path, true);
+        assert!(same(&plain, &explicit));
+
+        let line = [path[0], path[3]];
+        let mut untracked = Painting::with_size(192, 96, CREAM);
+        let mut kept = Painting::with_size(192, 96, CREAM);
+        kept.keep_wet();
+        lay(&mut untracked, &line, false);
+        lay(&mut kept, &line, true);
         assert!(kept.open_paint().unwrap().iter().any(|&a| a > 0.0));
-        assert!(bytemuck::cast_slice::<_, u8>(&plain.col) == bytemuck::cast_slice::<_, u8>(&kept.col));
-        assert!(bytemuck::cast_slice::<_, u8>(&plain.thick) == bytemuck::cast_slice::<_, u8>(&kept.thick));
+        assert!(same(&untracked, &kept));
         plain.dry();
         assert!(plain.open_paint().is_none());
         plain.keep_wet();
