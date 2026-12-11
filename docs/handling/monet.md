@@ -43,7 +43,7 @@ pigment (Kubelka-Munk), so blue and yellow make green, not grey.
 
 For dark greens and blues (shadowed foliage, reflections under the banks) use the masstones, `viridian (masstone)`
 and `French ultramarine (masstone)`; for warm darks (trunks, earth in shadow) `burnt sienna (masstone)`, with a
-little ivory black to go lower. The plain swatches are lighter than a full-strength oil drawdown (`pigments_note`). Thick paint renders 2-3 L* above its mixture because its relief catches light.
+little ivory black to go lower (`lamp black (masstone)`, L* 2.8, in the early palette for the very deepest note). The plain swatches are lighter than a full-strength oil drawdown (`pigments_note`). Thick paint renders 2-3 L* above its mixture because its relief catches light.
 
 ## Brushes and marks
 

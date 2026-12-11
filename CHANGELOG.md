@@ -4,6 +4,10 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- Handling profiles: `lamp black (masstone)` (`#0a0a0b`, renders L* 2.8) in the Vermeer, Sargent, Courbet and Monet
+  profiles, beside their bone or ivory black in each palette that has one (paintings-C9). With ultramarine masstone it
+  mixes to L* 3-5 at C* under 2, where bone black's mixtures stopped at L* 8. Data only: existing pigments keep their
+  hexes and programs carry their own palettes, so nothing already painted changes.
 - brushwork-program: a region takes `smooth` (paintings-B21): it then covers the smooth closed curve (centripetal
   Catmull-Rom) through its points instead of their polygon, so an 8-point ellipse fills as an ellipse, not an octagon.
   Absent or false keeps the polygon, so existing programs expand and render byte for byte as before.

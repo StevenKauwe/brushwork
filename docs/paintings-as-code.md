@@ -131,6 +131,8 @@ scattered ones cannot.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
   Lay lights over a pass with `"dry": true`, or with `wet` 0. Wet touches also spread wider than their width (the
   melt), so a small wet mark swells a little: check small marks at 1:1.
+- The darkest a mixture paints is about its darkest pigment's swatch: bone black stops near L* 7. Profiles with a
+  black carry `lamp black (masstone)` (L* 2.8) for the very deepest notes, such as a black tablecloth at L* 2-3.
 - Judge softness at 1:1 by eye. The handling score can rise as passages blur, and his touches stay distinct with soft
   sides, not mush.
 - There is no "this region minus that one": lay a field's touches before the things that stand on it, or shape the

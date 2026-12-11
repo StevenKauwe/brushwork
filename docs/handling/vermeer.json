@@ -51,6 +51,7 @@
     "raw umber": "#5e4b32",
     "charcoal black": "#25272a",
     "bone black": "#161515",
+    "lamp black (masstone)": "#0a0a0b",
     "natural ultramarine": "#1b4a8c",
     "natural ultramarine (masstone)": "#152a5c",
     "madder lake": "#a8243e",
@@ -60,7 +61,7 @@
     "smalt": "#5d6fa6",
     "indigo": "#2b3447"
   },
-  "pigments_note": "Swatch colours are this profile's choices, set so that the mixtures in vermeer.md resolve near the reference; none is a measured Vermeer pigment. lead white, bone black, yellow ochre and vermilion are sargent.json's. natural ultramarine is set less violet than a pure pigment drawdown because the apron in the Rijksmuseum's photograph is less violet (a* 1-5) than ultramarine with white resolves; use the masstone for glazes and the deepest folds. charcoal black is set a little bluer and weaker than bone black: the dark corner, the skirt's underlayer and the floor of The Milkmaid are charcoal black in the sources. No source opened here reports bone black in The Milkmaid (it is in the shadow underlayer of Girl with a Pearl Earring); it is in that period's palette because the engine cannot mix darker than its darkest pigment and the photograph's deepest darks (tablecloth, apron folds) reach L* 2-9, below charcoal black's mixtures (L* about 16). Use it only in those darks. chalk is for grounds only.",
+  "pigments_note": "Swatch colours are this profile's choices, set so that the mixtures in vermeer.md resolve near the reference; none is a measured Vermeer pigment. lead white, bone black, yellow ochre and vermilion are sargent.json's. natural ultramarine is set less violet than a pure pigment drawdown because the apron in the Rijksmuseum's photograph is less violet (a* 1-5) than ultramarine with white resolves; use the masstone for glazes and the deepest folds. charcoal black is set a little bluer and weaker than bone black: the dark corner, the skirt's underlayer and the floor of The Milkmaid are charcoal black in the sources. No source opened here reports bone black in The Milkmaid (it is in the shadow underlayer of Girl with a Pearl Earring); it is in that period's palette because the engine cannot mix darker than its darkest pigment and the photograph's deepest darks (tablecloth, apron folds) reach L* 2-9, below charcoal black's mixtures (L* about 16). Use it only in those darks. chalk is for grounds only. lamp black (masstone) is set for the very deepest darks the photograph shows (the tablecloth's darkest half L* 2-3, C* about 4): it renders at L* 2.8, and with natural ultramarine (masstone) 3:1 at L* 3.7, 1:1 at L* 5.0, C* under 2 (format-small C9 probe). Fine carbon black is documented in his grounds; no source opened here reports lamp black in The Milkmaid, and no measured oil drawdown opened here is this dark (Williamsburg ivory black is L* 18.9, see courbet.json): it is an assumption for the deepest note, as bone black is for the next darks.",
   "palettes": {
     "1654-1656 history pictures": [
       "lead white",
@@ -68,6 +69,7 @@
       "red ochre",
       "raw umber",
       "bone black",
+      "lamp black (masstone)",
       "charcoal black",
       "vermilion",
       "madder lake",
@@ -83,6 +85,7 @@
       "raw umber",
       "charcoal black",
       "bone black",
+      "lamp black (masstone)",
       "natural ultramarine",
       "natural ultramarine (masstone)",
       "madder lake",
@@ -97,6 +100,7 @@
       "raw umber",
       "charcoal black",
       "bone black",
+      "lamp black (masstone)",
       "natural ultramarine",
       "natural ultramarine (masstone)",
       "madder lake",
