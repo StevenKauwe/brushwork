@@ -1,5 +1,6 @@
 //! A painting written as JSON, expanded into seeded brushstrokes and laid on the CPU.
 
+mod animate;
 #[cfg(feature = "cli")]
 mod cli;
 mod color;
@@ -22,7 +23,7 @@ pub use cli::run_cli;
 pub use figure::{FaceReport, FigureReport, FitLandmark, FitReport, GuideReport, Place, ProjectedLandmark, SolidReport, figures};
 pub use lint::{Finding, Focus, Report, Thickness, lint};
 pub use region::Region;
-pub use render::{Frame, Rendered, render, render_with};
+pub use render::{Frame, Rendered, render, render_at, render_with};
 pub use schema::{Color, Program};
 
 #[derive(Debug)]

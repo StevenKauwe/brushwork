@@ -4,6 +4,38 @@ use super::{data::*, pose::*};
 use crate::{Error, schema::Named};
 
 pub(super) const BOX_FACES: [&str; 6] = ["front", "back", "left", "right", "top", "bottom"];
+pub(super) const BOX_SIDES: [[usize; 4]; 6] = [[4, 5, 7, 6], [0, 2, 3, 1], [1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4]];
+
+impl Capsule {
+    pub fn stretched_radius(&self, stretch: V3) -> f64 {
+        self.radius * stretch.into_iter().map(f64::cbrt).product::<f64>()
+    }
+}
+
+impl Shape {
+    /// The first vertex of each face, in the same order used by projection.
+    pub fn face_vertices(&self) -> Vec<(&str, V3)> {
+        match self {
+            Self::Box(b) => {
+                let corners = b.corners();
+                BOX_FACES.into_iter().zip(BOX_SIDES.map(|side| corners[side[0]])).collect()
+            }
+            Self::Planes(p) => p.faces.iter().map(|(name, vertices)| (name.as_str(), p.vertices[&vertices[0]])).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl BoxSolid {
+    pub fn corners(&self) -> [V3; 8] {
+        // Corner bits in increasing order are +x, +y, +z.
+        std::array::from_fn(|i| std::array::from_fn(|j| self.centre[j] + if i & (1 << j) == 0 { -0.5 * self.size[j] } else { 0.5 * self.size[j] }))
+    }
+}
+
+pub(super) fn solid_path(figure: &str, index: usize, canon_solids: usize) -> String {
+    if index < canon_solids { format!("{figure}.canon.solids[{index}]") } else { format!("{figure}.attach[{}]", index - canon_solids) }
+}
 
 fn right(name: &str) -> Option<String> {
     name.strip_suffix("-l").map(|stem| format!("{stem}-r"))
@@ -71,19 +103,43 @@ fn check_vertices(names: &[String], vertices: &BTreeMap<String, V3>, path: &str)
 }
 
 impl Canon {
-    pub fn load(source: &Named<Box<Self>>, path: &str) -> Result<Self, Error> {
+    pub fn load(source: &Named<Box<Self>>, attach: &[Solid], figure_path: &str) -> Result<Self, Error> {
+        let path = &format!("{figure_path}.canon");
         let mut canon = match source {
-            Named::Name(name) if name == "loomis-head" => {
-                serde_json::from_str(include_str!("../../canons/loomis-head.json")).map_err(|e| Error::at(path, e))?
+            Named::Name(name) if matches!(name.as_str(), "loomis-head" | "loomis-bust") => {
+                let mut head: Canon = serde_json::from_str(include_str!("../../canons/loomis-head.json")).map_err(|e| Error::at(path, e))?;
+                if name == "loomis-bust" {
+                    #[derive(serde::Deserialize)]
+                    struct Bust {
+                        notes: Vec<String>,
+                        joints: Vec<Joint>,
+                        solids: Vec<Solid>,
+                        landmarks: BTreeMap<String, Landmark>,
+                    }
+                    let bust: Bust = serde_json::from_str(include_str!("../../canons/bust.json")).map_err(|e| Error::at(path, e))?;
+                    head.name.clone_from(name);
+                    head.joints = bust.joints;
+                    head.solids.extend(bust.solids);
+                    head.notes.extend(bust.notes);
+                    for (name, landmark) in bust.landmarks {
+                        if head.landmarks.insert(name.clone(), landmark).is_some() {
+                            return Err(Error::at(path, format!("duplicate landmark {name:?}")));
+                        }
+                    }
+                }
+                head
             }
             Named::Name(name) => return Err(Error::at(path, format!("unknown canon {name:?}"))),
             Named::Inline(c) => (**c).clone(),
         };
-        canon.prepare(path)?;
+        let canon_solids = canon.solids.len();
+        canon.solids.extend_from_slice(attach);
+        canon.prepare(figure_path, canon_solids)?;
         Ok(canon)
     }
 
-    fn prepare(&mut self, path: &str) -> Result<(), Error> {
+    fn prepare(&mut self, figure_path: &str, canon_solids: usize) -> Result<(), Error> {
+        let path = format!("{figure_path}.canon");
         if self.joints.is_empty() {
             return Err(Error::at(&format!("{path}.joints"), "expected a root joint"));
         }
@@ -102,7 +158,7 @@ impl Canon {
         }
         let mut solids = BTreeMap::new();
         for (i, solid) in self.solids.iter_mut().enumerate() {
-            let at = format!("{path}.solids[{i}]");
+            let at = solid_path(figure_path, i, canon_solids);
             if !joints.contains(solid.joint.as_str()) {
                 return Err(Error::at(&format!("{at}.joint"), format!("unknown joint {:?}", solid.joint)));
             }

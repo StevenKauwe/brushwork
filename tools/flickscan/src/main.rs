@@ -2,7 +2,8 @@
 //!
 //!     flickscan <dir> <first> <last> [block=16] [top=40]
 //!
-//! Reads `<dir>/f00000.png`-style 1920 x 1080 frames from `first` to `last`, averages each frame into
+//! Reads `<dir>/f00000.png`-style frames from `first` to `last`. Every frame must match the first frame's
+//! width and height. Averages each frame into
 //! `block`-pixel squares, and looks for a square that changes for one or two frames and then goes back, while the
 //! squares around it hold still. That is how a flickering stroke looks; real motion moves its surroundings too, and
 //! cuts and flashes (a big change of the whole frame) are skipped. Prints the number of events and the `top`
@@ -12,8 +13,6 @@
 
 use rayon::prelude::*;
 
-const W: usize = 1920;
-const H: usize = 1080;
 /// A block counts when it strays this much (0-1, the largest channel) beyond its before-and-after difference.
 const MIN_SCORE: f32 = 0.03;
 /// A frame step above this (the mean block change) is a cut or a flash, not flicker.
@@ -27,10 +26,13 @@ fn usage() -> ! {
 }
 
 /// One frame as mean colours (0-1) per block.
-fn blocks(dir: &str, f: usize, bs: usize) -> Result<Frame, String> {
+fn blocks(dir: &str, f: usize, bs: usize, (w, h): (u32, u32)) -> Result<Frame, String> {
     let path = format!("{dir}/f{f:05}.png");
     let im = image::open(&path).map_err(|e| format!("{path}: {e}"))?.to_rgb8();
-    let (bw, bh) = (W / bs, H / bs);
+    if im.dimensions() != (w, h) {
+        return Err(format!("{path}: expected {w}x{h}, got {}x{}", im.width(), im.height()));
+    }
+    let (bw, bh) = (w as usize / bs, h as usize / bs);
     let mut b = vec![[0.0f32; 3]; bw * bh];
     for (x, y, p) in im.enumerate_pixels() {
         let (bx, by) = (x as usize / bs, y as usize / bs);
@@ -59,8 +61,13 @@ fn main() {
     };
     let bs: usize = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(16).max(1);
     let top: usize = a.get(5).and_then(|v| v.parse().ok()).unwrap_or(40);
-    let (bw, bh) = (W / bs, H / bs);
-    let frames: Vec<Frame> = match (f0..=f1).into_par_iter().map(|f| blocks(dir, f, bs)).collect() {
+    let first = format!("{dir}/f{f0:05}.png");
+    let (w, h) = image::image_dimensions(&first).unwrap_or_else(|e| {
+        eprintln!("flickscan: {first}: {e}");
+        std::process::exit(1);
+    });
+    let (bw, bh) = (w as usize / bs, h as usize / bs);
+    let frames: Vec<Frame> = match (f0..=f1).into_par_iter().map(|f| blocks(dir, f, bs, (w, h))).collect() {
         Ok(v) => v,
         Err(e) => {
             eprintln!("flickscan: {e}");

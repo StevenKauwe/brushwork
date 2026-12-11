@@ -1,33 +1,33 @@
 use std::{array::from_fn, collections::BTreeMap};
 
-use super::data::{Canon, Place};
+use super::data::{Joint, Place};
 
-pub(super) type V3 = [f64; 3];
-pub(super) type V2 = [f64; 2];
-pub(super) type Matrix = [V3; 3];
+pub(crate) type V3 = [f64; 3];
+pub(crate) type V2 = [f64; 2];
+pub(crate) type Matrix = [V3; 3];
 
-pub(super) fn add(a: V3, b: V3) -> V3 {
+pub(crate) fn add(a: V3, b: V3) -> V3 {
     from_fn(|i| a[i] + b[i])
 }
-pub(super) fn sub(a: V3, b: V3) -> V3 {
+pub(crate) fn sub(a: V3, b: V3) -> V3 {
     from_fn(|i| a[i] - b[i])
 }
-pub(super) fn mul(a: V3, b: V3) -> V3 {
+pub(crate) fn mul(a: V3, b: V3) -> V3 {
     from_fn(|i| a[i] * b[i])
 }
-pub(super) fn times(a: V3, s: f64) -> V3 {
+pub(crate) fn times(a: V3, s: f64) -> V3 {
     a.map(|v| v * s)
 }
-pub(super) fn dot(a: V3, b: V3) -> f64 {
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 pub(super) fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
-pub(super) fn norm(v: V3) -> f64 {
+pub(crate) fn norm(v: V3) -> f64 {
     v[0].hypot(v[1]).hypot(v[2])
 }
-pub(super) fn unit(v: V3) -> Option<V3> {
+pub(crate) fn unit(v: V3) -> Option<V3> {
     let max = v.into_iter().map(f64::abs).fold(0., f64::max);
     if max == 0. || !v.into_iter().all(f64::is_finite) {
         return None;
@@ -36,7 +36,7 @@ pub(super) fn unit(v: V3) -> Option<V3> {
     Some(times(v, norm(v).recip()))
 }
 
-pub(super) fn rotate(m: Matrix, v: V3) -> V3 {
+pub(crate) fn rotate(m: Matrix, v: V3) -> V3 {
     m.map(|row| dot(row, v))
 }
 
@@ -65,10 +65,10 @@ pub(super) fn rotation([yaw, pitch, roll]: V3) -> Matrix {
     product(product(ry, rx), rz)
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Frame {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Frame {
     pub rotation: Matrix,
-    origin: V3,
+    pub origin: V3,
 }
 
 impl Frame {
@@ -77,9 +77,9 @@ impl Frame {
     }
 }
 
-pub(super) fn frames<'a>(canon: &'a Canon, stretch: V3, pose: &BTreeMap<String, V3>) -> BTreeMap<&'a str, Frame> {
+pub(crate) fn frames<'a>(joints: &'a [Joint], stretch: V3, pose: &BTreeMap<String, V3>) -> BTreeMap<&'a str, Frame> {
     let mut frames = BTreeMap::<&str, Frame>::new();
-    for joint in &canon.joints {
+    for joint in joints {
         let r = rotation(pose.get(&joint.name).copied().unwrap_or_default());
         let frame = match &joint.parent {
             None => Frame { origin: [0.; 3], rotation: r },
@@ -94,7 +94,7 @@ pub(super) fn frames<'a>(canon: &'a Canon, stretch: V3, pose: &BTreeMap<String, 
 }
 
 impl Place {
-    pub(super) fn project(self, [x, y, _]: V3) -> V2 {
+    pub(crate) fn project(self, [x, y, _]: V3) -> V2 {
         [self.at[0] + self.scale * x, self.at[1] - self.scale * y]
     }
 }

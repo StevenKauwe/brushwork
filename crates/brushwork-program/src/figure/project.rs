@@ -2,7 +2,7 @@ use std::{array::from_fn, collections::BTreeMap};
 
 use super::{
     FaceReport, GuideReport, SolidReport,
-    canon::BOX_FACES,
+    canon::{BOX_FACES, BOX_SIDES},
     data::{Curve, Guide, Place, Shape, Solid},
     pose::*,
 };
@@ -90,7 +90,7 @@ impl View {
             Shape::Sphere(s) => self.ellipse(s.centre, [s.radius; 3]),
             Shape::Ellipsoid(e) => self.ellipse(e.centre, e.radii),
             Shape::Capsule(c) => {
-                let radius = c.radius * self.stretch.into_iter().map(f64::cbrt).product::<f64>() * self.place.scale;
+                let radius = c.stretched_radius(self.stretch) * self.place.scale;
                 let ends = [self.project(c.from), self.project(c.to)];
                 hull(
                     ends.into_iter()
@@ -104,10 +104,8 @@ impl View {
                 )
             }
             Shape::Box(b) => {
-                // Corner bits in increasing order are +x, +y, +z.
-                let corners: [V3; 8] = from_fn(|i| from_fn(|j| b.centre[j] + if i & (1 << j) == 0 { -0.5 * b.size[j] } else { 0.5 * b.size[j] }));
-                let sides = [[4, 5, 7, 6], [0, 2, 3, 1], [1, 3, 7, 5], [0, 4, 6, 2], [2, 6, 7, 3], [0, 1, 5, 4]];
-                for (name, side) in BOX_FACES.into_iter().zip(sides) {
+                let corners = b.corners();
+                for (name, side) in BOX_FACES.into_iter().zip(BOX_SIDES) {
                     let points = side.map(|j| corners[j]);
                     faces.push(self.face(&points, b.centre, name, (&solid.name, region), lighting, path)?);
                 }

@@ -1,9 +1,9 @@
-use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use crate::{
     Brush, Brushstroke, Error, ExpandedPass, MAX_STROKES, Region, StrokeWidth, check_number, check_points, check_width,
     color::{Palette, hex},
-    figure::{Construction, Regions},
+    figure::{Canon, Construction},
     generate,
     schema::{self, FORMAT, Item, Named, Pass, Program, RegionRef, Stroke},
 };
@@ -101,7 +101,7 @@ pub(crate) struct Resolved<'a> {
     pub ground: [f32; 3],
     pub passes: Vec<ExpandedPass>,
     pub item_ends: Vec<Vec<usize>>,
-    pub regions: Cow<'a, Regions>,
+    pub construction: Construction<'a>,
 }
 
 impl Program {
@@ -114,6 +114,9 @@ impl Program {
     }
 
     pub(crate) fn resolve(&self) -> Result<([f32; 3], Vec<ExpandedPass>), Error> {
+        if let Some(animation) = &self.animation {
+            return Ok((animation.ground, animation.rest.clone()));
+        }
         self.resolve_items().map(|r| (r.ground, r.passes))
     }
 
@@ -144,22 +147,24 @@ impl Program {
         let mut passes = Vec::with_capacity(self.passes.len());
         let mut item_ends = Vec::with_capacity(self.passes.len());
         let mut remaining = MAX_STROKES;
+        let mut ids = BTreeMap::new();
         for (p, pass) in self.passes.iter().enumerate() {
             let mut strokes = Vec::new();
             let mut ends = Vec::with_capacity(pass.items.len());
             for (i, item) in pass.items.iter().enumerate() {
-                let path = format!("passes[{p}].items[{i}]");
+                let path = format!("passes[{p}].items[{i}].{}", item.binding().0);
+                item.check_binding(&path, &mut ids, &construction.canons)?;
                 let before = strokes.len();
                 match item {
                     Item::Stroke(stroke) => {
-                        let path = format!("{path}.stroke");
                         if remaining == 0 {
                             return Err(stroke_limit(&path));
                         }
                         strokes.push(stroke.resolve(&mut names, &path)?);
                     }
-                    Item::Fill(fill) => generate::Layout::Fill(fill).expand(&mut names, &format!("{path}.fill"), remaining, &mut strokes)?,
-                    Item::Scatter(scatter) => generate::Layout::Scatter(scatter).expand(&mut names, &format!("{path}.scatter"), remaining, &mut strokes)?,
+                    Item::Fill(fill) => generate::Layout::Fill(fill).expand(&mut names, &path, remaining, &mut strokes)?,
+                    Item::Scatter(scatter) => generate::Layout::Scatter(scatter).expand(&mut names, &path, remaining, &mut strokes)?,
+                    Item::Stream(stream) => stream.expand(&mut names, &path, remaining, &mut strokes)?,
                 }
                 remaining -= strokes.len() - before;
                 ends.push(strokes.len());
@@ -167,11 +172,15 @@ impl Program {
             passes.push(ExpandedPass { name: pass.name.clone(), dry: pass.dry, strokes });
             item_ends.push(ends);
         }
-        Ok(Resolved { ground, passes, item_ends, regions: construction.regions })
+        Ok(Resolved { ground, passes, item_ends, construction })
     }
 
     pub fn expanded_program(&self) -> Program {
         let (ground, passes) = self.resolve().expect("Program is validated on construction");
+        self.explicit(ground, passes)
+    }
+
+    pub(crate) fn explicit(&self, ground: [f32; 3], passes: Vec<ExpandedPass>) -> Program {
         Program {
             format: self.format.clone(),
             title: self.title.clone(),
@@ -181,6 +190,8 @@ impl Program {
             brushes: BTreeMap::new(),
             regions: BTreeMap::new(),
             figures: BTreeMap::new(),
+            timeline: None,
+            animation: None,
             passes: passes.into_iter().map(|p| Pass { name: p.name, dry: p.dry, items: p.strokes.into_iter().map(Item::from).collect() }).collect(),
         }
     }
@@ -188,6 +199,29 @@ impl Program {
 
 pub(crate) fn stroke_limit(path: &str) -> Error {
     Error::at(path, "program exceeds 200000 brushstrokes")
+}
+
+impl Item {
+    fn check_binding<'a>(&'a self, path: &str, ids: &mut BTreeMap<&'a str, String>, canons: &BTreeMap<String, Canon>) -> Result<(), Error> {
+        let (_, id, on) = self.binding();
+        if let Some(id) = id {
+            let field = format!("{path}.id");
+            if id.is_empty() {
+                return Err(Error::at(&field, "expected a nonempty item id"));
+            }
+            if let Some(first) = ids.insert(id, field.clone()) {
+                return Err(Error::at(&field, format!("duplicate id {id:?}, first used at {first}")));
+            }
+        }
+        if let Some(on) = on {
+            let known =
+                on.split_once('.').is_some_and(|(figure, name)| canons.get(figure).is_some_and(|canon| canon.solids.iter().any(|solid| solid.name == name)));
+            if !known {
+                return Err(Error::at(&format!("{path}.on"), format!("unknown figure solid {on:?}")));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Stroke {
@@ -239,6 +273,8 @@ impl From<Brushstroke> for Item {
             Tool::Knife => "knife",
         };
         Item::Stroke(Stroke {
+            id: None,
+            on: None,
             seed: s.seed,
             path: s.path,
             width,
@@ -269,9 +305,10 @@ impl From<Brushstroke> for Item {
 impl TryFrom<Item> for Brushstroke {
     type Error = Error;
     fn try_from(item: Item) -> Result<Self, Error> {
-        let Item::Stroke(s) = item else {
+        let Item::Stroke(s) = &item else {
             return Err(Error::at("stroke", "expected an explicit stroke item"));
         };
+        item.check_binding("stroke", &mut BTreeMap::new(), &BTreeMap::new())?;
         let palette = BTreeMap::new();
         s.resolve(&mut Names { colors: Palette::new(&palette), brushes: &BTreeMap::new(), regions: &BTreeMap::new() }, "stroke")
     }

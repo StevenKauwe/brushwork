@@ -4,14 +4,90 @@ use std::{
 };
 
 use crate::{
-    Brushstroke, Error, StrokeWidth, check_number, check_width,
+    Brushstroke, Error, StrokeWidth, check_number, check_points, check_width,
     color::weights,
     expand::{Names, stroke_limit},
     region::Polygon,
-    schema::{Clump, Color, Edge, FieldSource, Fill, Generator, Outline, Scatter},
+    schema::{Clump, Color, Edge, FieldSource, Fill, Generator, Outline, Scatter, Stream},
 };
 
 const MAX_CELLS: u128 = 4_000_000;
+
+impl Stream {
+    pub fn expand(&self, names: &mut Names<'_>, path: &str, remaining: usize, out: &mut Vec<Brushstroke>) -> Result<(), Error> {
+        check_points(&self.path, 2, &format!("{path}.path"))?;
+        check_width(self.width, &format!("{path}.width"))?;
+        if !(1..=512).contains(&self.count) {
+            return Err(Error::at(&format!("{path}.count"), "expected 1 to 512 touches"));
+        }
+        if !(self.length > 0. && self.length <= 1200.) {
+            return Err(Error::at(&format!("{path}.length"), "length must be greater than 0 and at most 1200 px"));
+        }
+        if self.fade.is_some_and(|fade| fade < 0. || !fade.is_finite()) {
+            return Err(Error::at(&format!("{path}.fade"), "expected a finite nonnegative distance"));
+        }
+        if self.count > remaining {
+            return Err(stroke_limit(path));
+        }
+        let brush = names.brush(self.brush.as_deref(), &self.fields, self.fields.bend, path)?;
+        let color = names.colors.color(&self.color, &format!("{path}.color"))?;
+        let alt = self.alt.as_ref().map(|c| names.colors.color(c, &format!("{path}.alt"))).transpose()?.unwrap_or(color);
+        let clip = self.clip.as_ref().map(|r| names.region(r, &format!("{path}.clip"))).transpose()?;
+        let start = out.len();
+        out.extend((0..self.count).map(|k| Brushstroke {
+            seed: h(self.seed, k as i64, 0, 0),
+            path: Vec::new(),
+            width: StrokeWidth::Even(self.width),
+            color,
+            alt,
+            carry: None,
+            brush,
+            clip: clip.clone(),
+        }));
+        self.slide(&mut out[start..], self.phase, f64::from(brush.opacity));
+        Ok(())
+    }
+
+    pub fn slide(&self, strokes: &mut [Brushstroke], phase: f64, opacity: f64) {
+        let mut lengths = Vec::with_capacity(self.path.len());
+        let mut total = 0.;
+        lengths.push(total);
+        for pair in self.path.windows(2) {
+            let [x, y] = pair[0].map(f64::from);
+            total += (f64::from(pair[1][0]) - x).hypot(f64::from(pair[1][1]) - y);
+            lengths.push(total);
+        }
+        let at = |s: f64| {
+            let i = lengths.partition_point(|&end| end < s);
+            if i == 0 {
+                return self.path[0];
+            }
+            if s >= total {
+                return self.path[self.path.len() - 1];
+            }
+            if lengths[i] == lengths[i - 1] {
+                return self.path[i];
+            }
+            let u = (s - lengths[i - 1]) / (lengths[i] - lengths[i - 1]);
+            std::array::from_fn(|j| {
+                let a = f64::from(self.path[i - 1][j]);
+                (a + (f64::from(self.path[i][j]) - a) * u) as f32
+            })
+        };
+        let phase = phase - phase.floor();
+        let steps = ((self.length * 0.5).ceil() as usize).max(1);
+        let fade = self.fade.unwrap_or(self.length);
+        for (k, stroke) in strokes.iter_mut().enumerate() {
+            let u = k as f64 / self.count as f64 + phase;
+            let centre = (u - u.floor()) * total;
+            let start = (centre - self.length * 0.5).max(0.);
+            let end = (centre + self.length * 0.5).min(total);
+            stroke.path = (0..=steps).map(|i| at(start + (end - start) * (i as f64 / steps as f64))).collect();
+            let x = if fade == 0. { 1. } else { (centre.min(total - centre) / fade).clamp(0., 1.) };
+            stroke.brush.opacity = (opacity * (x * x * (3. - 2. * x))) as f32;
+        }
+    }
+}
 
 // The engine's h32 finalizer. All products in h are modulo 2^32; signed cell
 // coordinates contribute their low 32 bits. Each channel has its own final mix.

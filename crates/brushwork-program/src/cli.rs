@@ -6,21 +6,25 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 use crate::{
-    Error, Focus, Program,
-    color::{Palette, bytes},
-    figure::Construction,
+    Error, Focus, Program, Rendered,
+    color::bytes,
     lint::lint,
-    render::render_frames,
+    render::{render_at, render_frames},
 };
 use image::{ColorType, ImageFormat, RgbImage, imageops};
 use sha2::{Digest, Sha256};
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
 
-const USAGE: &str = "usage: brushwork-program render <program.json> <out.png> [--passes <dir>] [--reveal <dir> --frames N]\n       brushwork-program expand <program.json>\n       brushwork-program sheet <program.json> <out.png> [--height H]\n       brushwork-program lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]\n       brushwork-program figure <program.json> [--json] [--sheet <out.png> [--under <image>] [--crop x0,y0,x1,y1] [--zoom N]] [--painted <image>] [--drawn <points.json>]";
+const USAGE: &str = "usage: brushwork-program render <program.json> <out.png> [--at <t>] [--passes <dir>] [--reveal <dir> --frames N]\n       brushwork-program expand <program.json> [--at <t>]\n       brushwork-program animate <program.json> <dir> [--first K] [--last K]\n       brushwork-program sheet <program.json> <out.png> [--height H]\n       brushwork-program lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]\n       brushwork-program figure <program.json> [--json] [--sheet <out.png> [--under <image>] [--crop x0,y0,x1,y1] [--zoom N]] [--painted <image>] [--drawn <points.json>]";
+
+fn seconds(s: &OsString) -> Result<f64, Error> {
+    s.to_str().and_then(|v| v.parse::<f64>().ok()).filter(|t| t.is_finite()).ok_or_else(|| Error::at("--at", "expected finite seconds"))
+}
 
 fn positive(s: &OsString, flag: &str) -> Result<usize, Error> {
     s.to_str().and_then(|v| v.parse().ok()).filter(|&n| n > 0).ok_or_else(|| Error::at(flag, "expected a positive integer"))
@@ -38,7 +42,12 @@ pub fn run_cli() -> CliResult {
     let program = Program::from_json(&fs::read_to_string(input)?)?;
     match (cmd.to_str(), rest) {
         (Some("expand"), []) => println!("{}", serde_json::to_string_pretty(&program.expanded_program())?),
+        (Some("expand"), [flag, t]) if flag == "--at" => {
+            let (ground, passes) = program.resolve_at(seconds(t)?)?;
+            println!("{}", serde_json::to_string_pretty(&program.explicit(ground, passes))?);
+        }
         (Some("render"), [out, options @ ..]) => render_png(&program, Path::new(out), options)?,
+        (Some("animate"), [dir, options @ ..]) => animate(&program, Path::new(dir), options)?,
         (Some("sheet"), [out]) => sheet(&program, Path::new(out), 240)?,
         (Some("sheet"), [out, flag, height]) if flag == "--height" => sheet(&program, Path::new(out), u32::try_from(positive(height, "--height")?)?)?,
         (Some("lint"), options) => lint_program(&program, options)?,
@@ -54,12 +63,13 @@ fn frames_due(laid: usize, total: usize, frames: usize) -> usize {
 }
 
 fn render_png(p: &Program, out: &Path, options: &[OsString]) -> CliResult {
-    let (mut passes, mut reveal, mut frames) = (None, None, None);
+    let (mut passes, mut reveal, mut frames, mut at) = (None, None, None, None);
     for pair in options.chunks(2) {
         let [flag, value] = pair else {
             return Err(USAGE.into());
         };
         match flag.to_str() {
+            Some("--at") if at.is_none() => at = Some(seconds(value)?),
             Some("--passes") if passes.is_none() => passes = Some(PathBuf::from(value)),
             Some("--reveal") if reveal.is_none() => reveal = Some(PathBuf::from(value)),
             Some("--frames") if frames.is_none() => frames = Some(positive(value, "--frames")?),
@@ -84,8 +94,14 @@ fn render_png(p: &Program, out: &Path, options: &[OsString]) -> CliResult {
         }
         Ok(())
     };
+    let start = Instant::now();
     let result = render_frames(
         p,
+        match at {
+            Some(t) => p.resolve_at(t)?,
+            None => p.resolve()?,
+        },
+        start,
         passes.is_some(),
         |laid, total| frames > 0 && frames_due(laid, total, frames) != frames_due(laid - 1, total, frames),
         |frame, total| {
@@ -105,13 +121,45 @@ fn render_png(p: &Program, out: &Path, options: &[OsString]) -> CliResult {
         reveal_through(frames, &result.rgb)?;
     }
     png(out, &result.rgb, w, h)?;
-    println!(
-        "{}",
-        serde_json::json!({
-            "brushstrokes": result.brushstrokes, "pieces": result.pieces, "passes": result.passes, "render_ms": result.ms,
-            "width": w, "height": h, "rgb_sha256": format!("{:x}", Sha256::digest(&result.rgb)), "target": env!("TARGET")
-        })
-    );
+    println!("{}", stats(&result));
+    Ok(())
+}
+
+fn stats(result: &Rendered) -> serde_json::Value {
+    serde_json::json!({
+        "brushstrokes": result.brushstrokes, "pieces": result.pieces, "passes": result.passes, "render_ms": result.ms,
+        "width": result.width, "height": result.height, "rgb_sha256": format!("{:x}", Sha256::digest(&result.rgb)), "target": env!("TARGET")
+    })
+}
+
+fn animate(p: &Program, dir: &Path, options: &[OsString]) -> CliResult {
+    if p.timeline.is_none() {
+        return Err("animate requires a timeline".into());
+    }
+    let (mut first, mut last) = (None, None);
+    for pair in options.chunks(2) {
+        let [flag, value] = pair else { return Err(USAGE.into()) };
+        let slot = match flag.to_str() {
+            Some("--first") if first.is_none() => &mut first,
+            Some("--last") if last.is_none() => &mut last,
+            _ => return Err(USAGE.into()),
+        };
+        *slot = Some(value.to_str().and_then(|s| s.parse::<usize>().ok()).ok_or("expected a nonnegative frame index")?);
+    }
+    let (first, last) = (first.unwrap_or(0), last.unwrap_or(p.frame_count() - 1));
+    if first > last || last >= p.frame_count() {
+        return Err(format!("expected 0 <= first <= last < {}", p.frame_count()).into());
+    }
+    fs::create_dir_all(dir)?;
+    for k in first..=last {
+        let t = p.frame_time(k);
+        let result = render_at(p, t)?;
+        png(&dir.join(format!("f{k:05}.png")), &result.rgb, result.width as u32, result.height as u32)?;
+        let mut line = stats(&result);
+        line["frame"] = k.into();
+        line["t"] = t.into();
+        println!("{line}");
+    }
     Ok(())
 }
 
@@ -124,7 +172,9 @@ fn sheet(p: &Program, out: &Path, height: u32) -> CliResult {
     let thumb = ((u64::from(w) * u64::from(height) + u64::from(h) / 2) / u64::from(h)).max(1);
     let width = count.checked_mul(thumb + 8).and_then(|n| n.checked_sub(8)).and_then(|n| u32::try_from(n).ok()).ok_or("sheet width is too large")?;
     let thumb = thumb as u32;
-    let ground = bytes(Palette::new(&Construction::new(p)?.palette).color(&p.canvas.ground, "canvas.ground")?);
+    let start = Instant::now();
+    let resolved = p.resolve()?;
+    let ground = bytes(resolved.0);
     let len = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(3)).ok_or("sheet is too large")?;
     let mut data = Vec::new();
     data.try_reserve_exact(len)?;
@@ -135,6 +185,8 @@ fn sheet(p: &Program, out: &Path, height: u32) -> CliResult {
     let mut x = 0i64;
     render_frames(
         p,
+        resolved,
+        start,
         true,
         |_, _| false,
         |frame, _| {

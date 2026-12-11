@@ -8,6 +8,7 @@ use serde_json::value::RawValue;
 
 use crate::{
     Error, Nib, Region,
+    animate::Animation,
     figure::{Figure, FigureMap},
 };
 
@@ -33,6 +34,10 @@ pub struct Program {
     pub(crate) regions: BTreeMap<String, Arc<Region>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) figures: BTreeMap<String, Figure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) timeline: Option<Timeline>,
+    #[serde(skip)]
+    pub(crate) animation: Option<Arc<Animation>>,
     pub(crate) passes: Vec<Pass>,
 }
 
@@ -76,7 +81,7 @@ impl TryFrom<Members> for Program {
     fn try_from(mut fields: Members) -> Result<Self, Error> {
         let raw_passes = required(&mut fields, "passes")?;
         let passes: Vec<&RawValue> = read(&raw_passes, "passes")?;
-        let program = Program {
+        let mut program = Program {
             format: read(&required(&mut fields, "format")?, "format")?,
             title: member(&mut fields, "title")?,
             notes: member(&mut fields, "notes")?.unwrap_or_default(),
@@ -85,12 +90,17 @@ impl TryFrom<Members> for Program {
             brushes: named_objects(&mut fields, "brushes")?,
             regions: named_objects(&mut fields, "regions")?,
             figures: member::<FigureMap>(&mut fields, "figures")?.map(|m| m.0).unwrap_or_default(),
+            timeline: fields.remove("timeline").map(|raw| object(&raw, "timeline")).transpose()?,
+            animation: None,
             passes: passes.into_iter().enumerate().map(|(i, raw)| object(raw, &format!("passes[{i}]"))).collect::<Result<_, _>>()?,
         };
         if let Some(key) = fields.keys().next() {
             return Err(Error::at(key, "unknown field"));
         }
-        program.validate()?;
+        let rest = program.resolve_items()?;
+        if let Some(timeline) = &program.timeline {
+            program.animation = Some(Arc::new(Animation::bind(&program, timeline, rest)?));
+        }
         Ok(program)
     }
 }
@@ -137,7 +147,7 @@ fn json_error(input: &str, error: serde_json::Error, root: &str) -> Error {
     // Serde buffers flattened fields until the end of the item. Read that field
     // directly for its original location, including errors inside a flow or a colour.
     let kind = path.rsplit('.').next().unwrap_or("");
-    if matches!(kind, "stroke" | "fill" | "scatter")
+    if matches!(kind, "stroke" | "fill" | "scatter" | "stream")
         && let Ok(fields) = serde_json::from_str::<BTreeMap<String, &RawValue>>(fragment)
     {
         for (key, value) in fields {
@@ -147,7 +157,7 @@ fn json_error(input: &str, error: serde_json::Error, root: &str) -> Error {
             let value_bytes = value_start..value_start + value.get().len();
             let brush_error =
                 if kind == "scatter" { serde_json::from_str::<Brush<[f32; 2]>>(&field).err() } else { serde_json::from_str::<Brush>(&field).err() };
-            let generator_error = (kind != "stroke").then(|| serde_json::from_str::<Generator>(&field).err()).flatten();
+            let generator_error = matches!(kind, "fill" | "scatter").then(|| serde_json::from_str::<Generator>(&field).err()).flatten();
             for inner in [brush_error, generator_error].into_iter().flatten() {
                 // Ignore a key belonging to the other group, or a missing sibling at the final brace.
                 if value_bytes.contains(&error_offset(&field, &inner)) {
@@ -226,6 +236,54 @@ pub(crate) enum Item {
     Stroke(Stroke),
     Fill(Fill),
     Scatter(Scatter),
+    Stream(Stream),
+}
+
+impl Item {
+    pub fn binding(&self) -> (&str, Option<&str>, Option<&str>) {
+        let (kind, id, on) = match self {
+            Self::Stroke(s) => ("stroke", &s.id, &s.on),
+            Self::Fill(f) => ("fill", &f.generator.id, &f.generator.on),
+            Self::Scatter(s) => ("scatter", &s.generator.id, &s.generator.on),
+            Self::Stream(s) => ("stream", &s.id, &s.on),
+        };
+        (kind, id.as_deref(), on.as_deref())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Timeline {
+    pub duration: f64,
+    pub fps: u32,
+    #[serde(default, rename = "loop")]
+    pub looping: bool,
+    #[serde(deserialize_with = "objects")]
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Track {
+    pub target: String,
+    #[serde(default, deserialize_with = "string_mode")]
+    pub ease: Ease,
+    pub keys: Vec<(f64, KeyValue)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Ease {
+    #[default]
+    Linear,
+    Smooth,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum KeyValue {
+    Number(f64),
+    Vector(Vec<f64>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -294,6 +352,10 @@ pub(crate) struct Brush<B = f32> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Stroke {
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
     pub seed: u32,
     pub path: Vec<[f32; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -438,6 +500,20 @@ pub(crate) fn object_fields<'de, T: Deserialize<'de>, D: Deserializer<'de>>(dese
     deserializer.deserialize_map(Object(expected, std::marker::PhantomData))
 }
 
+// Require object syntax, including inside arrays and named maps, and retain the
+// deserializer's position so errors point into the original document.
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub(crate) struct Object<T>(#[serde(deserialize_with = "read_object")] pub T);
+
+pub(crate) fn read_object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D::Error> {
+    object_fields(de, "an object")
+}
+
+pub(crate) fn objects<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<Vec<T>, D::Error> {
+    Vec::<Object<T>>::deserialize(de).map(|v| v.into_iter().map(|o| o.0).collect())
+}
+
 fn color_places<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ColorPlace>, D::Error> {
     fn place<'de, D: Deserializer<'de>>(de: D) -> Result<ColorPlace, D::Error> {
         object_fields(de, "a place object")
@@ -454,6 +530,10 @@ fn colors_by<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Colors
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Generator {
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
     pub seed: u32,
     pub region: RegionRef,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -478,6 +558,33 @@ pub(crate) struct Generator {
     pub angle_jitter: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Stream {
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    pub seed: u32,
+    pub path: Vec<[f32; 2]>,
+    pub count: usize,
+    pub length: f64,
+    pub width: f32,
+    pub color: Color,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt: Option<Color>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<RegionRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brush: Option<String>,
+    #[serde(flatten)]
+    pub fields: Brush,
+    #[serde(default)]
+    pub phase: f64,
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub fade: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

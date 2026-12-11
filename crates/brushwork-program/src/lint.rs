@@ -201,7 +201,8 @@ fn mean(v: &[f32]) -> f32 {
 
 /// Lay `program` as `render` does and report where it breaks a principle.
 pub fn lint(program: &Program, focus: Option<&Focus>) -> Result<Report, Error> {
-    let Resolved { ground, passes, item_ends, regions } = program.resolve_items()?;
+    let Resolved { ground, passes, item_ends, construction } = program.resolve_items()?;
+    let regions = construction.regions;
     let mut painting = canvas(program, ground);
     let size = painting.size();
     let mut masks = HashMap::<&Region, Mask>::new();

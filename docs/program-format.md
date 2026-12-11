@@ -18,6 +18,7 @@ and scatter tables; the formulas under them and [Figures](#figures) (heads) can 
 | `brushes` | Object mapping names to brush settings | Empty |
 | `regions` | Object mapping names to polygons | Empty |
 | `figures` | Object mapping names to construction figures | Empty |
+| `timeline` | Duration, frame rate and animation tracks | Optional |
 | `passes` | Array of passes in drawing order | Required. An empty array produces the lit ground |
 
 | Canvas field | Type and meaning | Default or limit |
@@ -28,7 +29,7 @@ and scatter tables; the formulas under them and [Figures](#figures) (heads) can 
 | `varnish` | Number multiplying the lit paint's chroma | 1.2 |
 | `body` | Number controlling paint thickness and relief lighting | 0.4 |
 
-Numbers must be finite. The reader rejects unknown fields. A pass has a required string `name`, an optional boolean `dry` (default false) and a required array `items`. Each item is an object with one key, `stroke`, `fill` or `scatter`. A program may expand to at most 200,000 brushstrokes across all passes.
+Numbers must be finite. The reader rejects unknown fields. A pass has a required string `name`, an optional boolean `dry` (default false) and a required array `items`. Each item is an object with one key, `stroke`, `fill`, `scatter` or `stream`. Inside any of these four objects, optional `id` is a nonempty string unique among all items in all passes. Optional `on` names a figure solid as `"<figure>.<solid>"`, including a solid added with `attach`. Both fields are checked in static programs. They affect the painting only when evaluating a timeline. A program may expand to at most 200,000 brushstrokes across all passes.
 
 ## Colours
 
@@ -66,7 +67,8 @@ A figure constructs named regions and a face value plan. It lays no strokes. Nam
 
 | Figure field | Type and meaning | Default or limit |
 | --- | --- | --- |
-| `canon` | Built-in name `"loomis-head"` or inline canon object | Required |
+| `canon` | Built-in name `"loomis-head"`, `"loomis-bust"` or inline canon object | Required |
+| `attach` | Array of additional canon solids | Empty |
 | `stretch` | Multipliers `[sx,sy,sz]` in each joint's local axes | `[1,1,1]`, each positive |
 | `place` | Root origin `at:[x,y]` in canvas px and positive `scale` in px per head unit | Exactly one of `place` and `fit` |
 | `pose` | Object mapping joint names to `[yaw,pitch,roll]` in degrees | Zero angles for omitted joints |
@@ -91,6 +93,12 @@ Each solid has a unique `name`, a `joint` and exactly one kind. All positions, r
 Each landmark maps a name to `{joint,at,weight?}`. Its positive fit weight defaults to 1. Optional `occlusion` maps face names to numbers from 0 to 1, default 0. Optional `guides` is an array. A sphere or ellipsoid guide has `{name,on,normal,offset}`, where `on` names the solid. The plane is `n·p = offset` with unit normal n and p relative to the centre. For radii r it must cut the surface, `|offset| < |r × n|` where the multiplication is componentwise. A planes guide has `{name,on,through}` with at least two vertex names in traversal order.
 
 Each vertex, face, landmark, occlusion entry or guide with suffix `-l` also supplies its `-r` counterpart. Reflect x for vertex and landmark positions and for section normals. Replace `-l` vertex references in mirrored faces and through guides with `-r`. Reverse the mirrored face loop. Mirrored occlusion has the same value. An authored name colliding with a copy is an error. Solids and joints retain their authored names.
+
+### Bust and attachments
+
+`loomis-bust` uses the Loomis head's solids, landmarks, guides and occlusion. Its root joint `chest` is at the pit of the neck. Joint `neck` is at `[0,0.04,−0.14]` in the chest frame and `head` is at `[0,0.92,0.16]` in the neck frame. After the head's `ball` and `head` solids come the `ribcage` ellipsoid and `shoulders` capsule on the chest, then the `neck` capsule on the neck. The bust adds the landmarks `pit`, `shoulder-l` and its mirror `shoulder-r`.
+
+A figure's `attach` array appends solids in order before canon validation and mirroring. Each uses the solid schema above, names an existing joint and needs a name unique across the combined solids. An attached planes solid mirrors its left vertices and faces and keeps its authored solid name. Its outline and faces supply the usual figure regions. For example, `"attach": [{"name":"cap","joint":"head","ellipsoid":{"centre":[0,0.08,-0.06],"radii":[0.5,0.5,0.52]}}]` puts a cap on the head joint. A fill on figure `maid` can use `maid.cap` for both its region and its carrying solid.
 
 ### Pose and fit
 
@@ -223,6 +231,73 @@ h = mix(b XOR (k × 0xC2B2AE35))
 
 Channel 0 gives the stroke seed. For a random sample use `unit(k) = (h >> 8) / 16777216`, in [0,1), and `signed(k) = 2 × unit(k) − 1`. Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length, 5 for wobble, 30 for width jitter and 31 for lost-edge retention. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Its clump octaves use channels 21 and 22, indexed by lattice corner with `seed XOR 0x6C756D70`. Channel 7 picks from the supplied colour list or the `colors_by` list blended at the jittered centre. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
 
+## Stream
+
+A stream lays short sweeps along one polyline. Each touch keeps its own seed as its centre advances along the path.
+
+| Field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `seed` | Unsigned 32-bit stream seed | Required |
+| `path` | Canvas polyline of finite `[x,y]` points | Required, 2 through 4096 points |
+| `count` | Number of touches | Required integer, 1 through 512 |
+| `length` | Touch length in px | Required, greater than 0 and at most 1200 |
+| `width` | Even touch width in px | Required, greater than 0 and at most 1200 |
+| `color`, `alt` | Main and alternate bristle colours | Main required, alternate defaults to main |
+| `phase` | Offset in whole path lengths | 0, any finite number |
+| `fade` | Distance in px over which a touch fades at either end | `length`, nonnegative. Zero gives full brush opacity |
+| `clip` | Region name or inline polygon | Optional |
+| `brush`, brush settings | Named brush and inline overrides | As for a stroke |
+| `id`, `on` | Item name and figure solid | Optional |
+
+Let L be the total polyline arc length. For k from 0 through count − 1 in that order, set u to the fractional part of `k/count + phase` (subtract its floor). The centre distance is c = uL. Use the interval from `max(0, c − length/2)` through `min(L, c + length/2)`. Take `max(2, ceil(length/2) + 1)` equally spaced arc distances including both ends and interpolate each on its polyline segment. A zero-length interval gives coincident points. Each touch still counts as one sweep toward the program's stroke limit.
+
+The stroke seed is `h(seed,k,0,0)` from Cell identity and order. For positive fade set x = clamp(min(c,L − c)/fade, 0, 1) and multiply the resolved brush opacity by x²(3 − 2x).
+
+## Animation
+
+The optional `timeline` object has positive `duration` in seconds, integer `fps` from 1 through 120, boolean `loop` (default false) and an array `tracks`. The frame count n = round(duration × fps) must be at least 1, fit in the target's unsigned index type and differ from duration × fps by at most 1e−6. Frames are numbered 0 through n − 1. Frame k is at k / fps seconds.
+
+Each track has a string `target`, a nonempty `keys` array of `[time,value]` pairs and optional `ease` set to `"linear"` (default) or `"smooth"`. A target may occur once. Key times are finite seconds in [0,duration], strictly increasing. Values must have the target's shape.
+
+| Target | Key value | Requirement |
+| --- | --- | --- |
+| `figures.<f>.pose.<joint>` | `[yaw,pitch,roll]` in degrees | Existing joint. Fit supplies the root of a fitted figure |
+| `figures.<f>.place.at` | Canvas `[x,y]` | Figure uses `place` |
+| `items.<id>.opacity` | Number in [0,1] | Existing item |
+| `items.<id>.phase` | Number | Existing stream |
+
+Evaluate each component separately. At a key use its value. Before the first key hold the first value, and after the last hold the last value. For consecutive keys i and i+1 set h = tᵢ₊₁ − tᵢ and s = (t − tᵢ)/h. Linear easing gives (1 − s)vᵢ + s vᵢ₊₁. Smooth easing gives the cubic Hermite value
+
+```text
+(2s³ − 3s² + 1)vᵢ + (s³ − 2s² + s)h mᵢ + (−2s³ + 3s²)vᵢ₊₁ + (s³ − s²)h mᵢ₊₁
+```
+
+An interior tangent is mᵢ = (vᵢ₊₁ − vᵢ₋₁)/(tᵢ₊₁ − tᵢ₋₁). Both end tangents are zero except when `loop` is true, there are at least three keys, the first and last times are 0 and duration, and their values agree. Then, with j the last key index, both end tangents are (v₁ − vⱼ₋₁)/(t₁ + duration − tⱼ₋₁). This joins the smooth curve across the wrap with a common first derivative. Evaluation outside the keyed interval still holds its endpoint.
+
+Untracked values come from the authored program. The figure's own pose and placement, including the solution of a fit, are its rest pose. Expand the painting there once. Region coverage, cell selection, stroke order, seeds, palette colours and figure reports all come from this rest construction. At time t a tracked opacity, clamped to [0,1] after interpolation, replaces the resolved brush opacity on every stroke of its item. A tracked stream phase replaces the authored phase at its full value. Sample the stream's touches and apply their end fade before carrying them. Each figure takes its rest pose with tracked joints and placement replaced at t, using the same stretch and scale.
+
+Only a stroke with `on` follows a solid. Let (Oᵣ,Wᵣ) and (Oₜ,Wₜ) be that solid's joint origin and world rotation at rest and at t, as in Pose and fit. When both joint frames and both placement origins are bitwise equal, keep the stroke, its clip and its opacity exactly as expanded. Otherwise, for each rest path point p, set X = (p.x − atᵣ.x)/scale and Y = (atᵣ.y − p.y)/scale. Find its front depth Z on the stretched rest solid by the rules below. Carry the point in joint coordinates.
+
+```text
+local = Wᵣᵀ ([X,Y,Z] − Oᵣ)
+Pₜ = Oₜ + Wₜ local
+p′ = [atₜ.x + scale × Pₜ.x, atₜ.y − scale × Pₜ.y]
+```
+
+Use double precision and store the final coordinates as 32-bit floats, saturating at ±f32::MAX if a carried coordinate exceeds the finite storage range. Carry every vertex of a named or inline clip the same way. The resulting inline polygon keeps its feather and smooth flag. Stroke width, colours, seed and all other brush settings keep their expanded values.
+
+- **Sphere or ellipsoid.** Let c and r be the stretched local centre and radii, with r = radius × stretch for a sphere. Set D = diag(1/r), a = D(Wᵣᵀ([X,Y,0] − Oᵣ) − c), b = D Wᵣᵀ[0,0,1], z₀ = −(a·b)/(b·b), u = a + z₀b and q = u·u. For q < 1 the depth is Z = z₀ + sqrt((1 − q)/(b·b)). Else use Z = z₀, the ray's closest approach in unit-sphere coordinates. The world normal is normalize(Wᵣ D(a + Zb)).
+- **Capsule.** Stretch the endpoints and transform them into rest world coordinates A and B. Use the same stretched radius ρ as for projection. Find the closest point of the projected xy segment to (X,Y), clamping its parameter s to [0,1] and using s = 0 for a projected point. Set C = A + s(B − A) and d² = (X − C.x)² + (Y − C.y)². Inside the radius use Z = C.z + sqrt(ρ² − d²), elsewhere Z = C.z. The normal is normalize([X,Y,Z] − C), or [0,0,1] for a zero vector.
+- **Box or planes.** For each face with outward world normal n satisfying n.z > 1e−9, take a world vertex v of that face and compute Z_face = v.z − (n.x(X − v.x) + n.y(Y − v.y))/n.z. Use the minimum depth and its face normal, keeping the first face in projection order on a tie. For a convex solid these planes give the front surface. For any set of planes the rule takes their lower envelope, extending each plane beyond its face. With no qualifying face use Z = Oᵣ.z and normal [0,0,1].
+
+Finally clamp Z to the solid's own rest depth range: the world centre's z ± the largest stretched radius for a sphere or ellipsoid, the ends' z range widened by ρ for a capsule, and the z range of its world vertices for a box or planes. The normal is not changed. Past the outline the front surface's continuation can run steeply away from the viewer, and an unclamped depth there would throw a far point a long way for a small turn. With the clamp a point moves at most as far as one at the solid's own depth.
+
+Strokes that overlap should ride one solid. Two neighbours lifted onto different surfaces sit at different depths, and a turn moves them by different amounts, so a seam opens between them. The animated Milkmaid lays her face and her cap on one rounded mass for this reason. Paint under a moving part what its motion uncovers: a stroke that is not attached does not move, and nothing fills the place a carried stroke leaves.
+
+For the fade, take the arithmetic mean of the rest path points in canvas pixels. Lift this anchor and take its unit rest world normal nᵣ. Rotate it to nₜ = Wₜ Wᵣᵀ nᵣ. With margin 0.2 set f = clamp((nₜ.z + 0.2)/(nᵣ.z + 0.2), 0, 1). Multiply the stroke opacity by f²(3 − 2f).
+
+In Rust, `Program::expand_at(t)` returns the carried passes, `frame_count()` gives n and `frame_time(k)` gives k / fps. Without a timeline these give the static expansion, one frame and time zero. On the same target `render_at(&program, t)` gives exactly the RGB bytes of rendering the program printed by `expand --at t`.
+
 ## Rendering and commands
 
 The renderer always calls `keep_wet` before laying paint. Overlapping pieces of one sweep cover each pixel once, including when the brush has zero `wet`, and so does a path that crosses itself: for two coats, lay two strokes. A pass with `dry` set dries all open paint before its first stroke. A frame shows the lit canvas at a whole-stroke boundary.
@@ -230,15 +305,18 @@ The renderer always calls `keep_wet` before laying paint. Overlapping pieces of 
 In Rust, `Program::from_json` validates the document. `Program::expand` returns named passes of resolved brushstrokes, and `Program::expanded_program` gives their serializable program. `render` returns the final RGB buffer and counts. `render_with` also sends a frame after every pass, with `after_pass` set to its name. An optional positive interval requests another frame after each multiple of that many strokes, with `after_pass` set to `None`. If both coincide, the interval frame comes first. Each frame carries the cumulative `strokes_laid` and its own lit `rgb` bytes.
 
 ```sh
-brushwork-program expand program.json
-brushwork-program render program.json out.png
+brushwork-program expand program.json [--at t]
+brushwork-program render program.json out.png [--at t]
 brushwork-program render program.json out.png --passes passes --reveal reveal --frames 12
+brushwork-program animate program.json frames [--first K] [--last K]
 brushwork-program sheet program.json sheet.png --height 240
 brushwork-program lint program.json --focus 350,200,820,810
 brushwork-program figure program.json [--json] [--sheet out.png [--under image] [--crop x0,y0,x1,y1] [--zoom N]] [--painted image] [--drawn points.json]
 ```
 
-`expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The palette, brush and region maps are empty and `figures` is omitted. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
+`expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The palette, brush and region maps are empty. The output omits `figures`, `timeline`, `id` and `on`. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
+
+By default `expand`, `render`, `sheet`, `lint` and `figure` use the static painting at the authored pose. On `expand` and `render`, `--at` takes finite seconds and evaluates the timeline. It combines with pass and reveal output. `animate` requires a timeline and writes frames from first through last inclusive, defaulting to the entire range 0 through n − 1. Files are named `f00000.png`, `f00001.png` and so on, using the frame index even for a partial range. Each frame prints one render JSON line with the additional fields `frame` and `t` in seconds.
 
 `render` writes an 8-bit RGB PNG. Its one line of JSON reports `brushstrokes`, engine `pieces`, `passes`, `width`, `height`, `render_ms` (elapsed milliseconds for expansion, laying and lighting), `rgb_sha256` (SHA-256 of the raw row-major RGB bytes) and the compile-time `target` triple. The optional pass directory receives `01-<name>.png`, `02-<name>.png` and so on. Slashes, backslashes and control characters in names become underscores.
 
