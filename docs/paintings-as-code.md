@@ -74,14 +74,20 @@ scattered ones cannot.
 ## Paint facts that are easy to miss
 
 - `width` is a stroke's body: its ends taper and its sides are soft, so strokes laid side by side at their nominal
-  width leave seams; overlap them by about half to make a solid passage.
+  width leave seams; overlap them by about half to make a solid passage. A stroke lands over about half a width and
+  lifts in a comb of bristles about one width long, whatever its load, so its ends are never square; a dab is only as
+  long as its path, so a broad round on a 3 px path prints a slit. Marks read narrower than their nominal width: to
+  match a mark measured on the reference, give it about 1.3 x that width.
 - A `fill` keeps a cell only if the cell's centre is inside its region, and its cells jitter. Run a region past the
   canvas edge where the paint should reach it. For a lay-in that covers, use `spacing` about 0.45 x `width` and a
   load about 0.6, or two coats with different seeds.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
   Lay lights over a pass with `"dry": true`, or with `wet` 0.
 - There is no "this region minus that one": lay a field's touches before the things that stand on it, or shape the
-  field's region round them.
+  field's region round them (a polygon can wind round a hole through a slit).
+- A `fill` lays its rows on a straight lattice at its flow's average angle, so on a strongly curving flow (round a
+  head) its rows leave bare stripes: split the area into patches of one angle each, or lay two coats.
+- Scratch files go in your own work folder, never a shared temporary path.
 - Try brushes and mixtures on small test programs (a 300 px canvas renders in milliseconds); `expand` prints every
   colour resolved to hex. Tests are not revisions.
 
@@ -100,6 +106,12 @@ scattered ones cannot.
   coarser" means the painting's marks there are bigger than the reference's. `variety_ref`/`variety_paint`: the
   effective number of colours in the cell. `texture_ratio`: fine lightness detail, painting over reference.
 - `cells` (a 6-column grid; `impression grid` draws it) with each cell's hints; `worst` names the five worst.
+- Angles in the report use the program's convention (y down; 150 degrees rises to the right). A cell's direction is
+  the dominant one of all marks in it, so a short wave inside a long stroke can turn it.
+- `variety` counts colours in the photograph, including the light and shadow on its relief, so "fewer hues" shows on
+  nearly every cell. Answer it with hue shifts close in value, not with confetti.
+- To see what `value` sees, shrink both images to 64 px on the long side and compare them as lightness: the
+  placement of lights and darks at that scale is the score.
 - `overall` is a geometric mean of the three, a convenience only.
 
 ## 2 · The loop
