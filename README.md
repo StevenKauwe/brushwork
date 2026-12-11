@@ -186,12 +186,12 @@ say what a shape **is** (`brushwork_paint::Role`, with `Po::role`) and the light
 
 | role | painted as |
 |---|---|
-| `Body` | a form or object: blocked in, and for the cast modelled by the light |
-| `Background`, `Sky`, `Haze` | calm planes, wet into wet; the sky and haze fused, edges lost |
+| `Body` | a form or object: blocked in, and for the cast modelled by the light, with a light edge where it faces the light and reflected light round its shadow side |
+| `Background`, `Sky`, `Haze` | calm planes, wet into wet; the sky and haze fused, edges lost; in a frame each plane turns in the light (a sky lighter towards its horizon), and a big plane's edge is lost where it meets a close value |
 | `Shadow` (`Po::shadow_of(caster)`) | a hint of where a caster's shadow falls, not paint: a glaze over whatever it falls on, each colour under it taken down a value step as deep as the key light is strong, with a touch of the palette's shadow colour; crisp where it leaves the caster, softening with distance |
 | `FormShadow` | the same derivation glazed into a body, its edges lost |
 | `Glaze` | a transparent tint: the paint below shows through |
-| `Light` | a light source (moon, lamp, window): clean luminous paint, softly modelled, fully covered, no cut-in edge |
+| `Light` | a light source (moon, lamp, window): clean luminous paint, softly modelled, its strokes in one calm direction, fully covered, no cut-in edge |
 | `Highlight`, `Accent`, `Line` | a clean loaded touch; a crisp small detail; one pull of a rigger |
 | `Opening` (`Po::opening(behind, light)`) | a hole (a bite in a leaf): painted on as the far layer's own paint (what was painted behind the thing it is cut in, unless the film says what), lighter where light comes through; its rim dark or backlit as the light dictates; strong light spills the near surface's own backlit colour round it. Nothing is erased |
 | `Translucent` (`Po::translucent(light, diffuse, behind)`) | lit from behind (a leaf, a wing, a membrane): the material's own colour mixed lighter, richer and warmer; frosted (`diffuse` 1): an opaque, light, softened rendering of what is behind it. Never a transparency or an overlay |

@@ -28,6 +28,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   gone. The photo painters (`paint_body`, `run_photo` and the fast photo painter) are byte-identical.
 - **Oil pixel changes (films):** Cast subjects no longer throw an automatic shadow. A film that wants one draws
   a shadow shape (`Po::shadow_of`). The photo painters are byte-identical.
+- **Oil pixel changes (films):** In a frame, a plane turns in the light (lighter, and warmer in the key light's own
+  colour, towards it; its value and warmth wander at the plane's own scale; a sky lightens towards its horizon).
+  A cast form has a light edge where it faces the light and reflected light round its shadow side. A light's strokes
+  (a moon) keep one calm direction. A big plane's edge is lost in stretches where it meets paint close to it in
+  value. The photo painters are byte-identical.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**
