@@ -4,6 +4,7 @@
 mod cli;
 mod color;
 mod expand;
+mod figure;
 mod generate;
 mod lint;
 mod region;
@@ -18,10 +19,11 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "cli")]
 #[doc(hidden)]
 pub use cli::run_cli;
+pub use figure::{FaceReport, FigureReport, FitLandmark, FitReport, GuideReport, Place, ProjectedLandmark, SolidReport, figures};
 pub use lint::{Finding, Focus, Report, Thickness, lint};
 pub use region::Region;
 pub use render::{Frame, Rendered, render, render_with};
-pub use schema::Program;
+pub use schema::{Color, Program};
 
 #[derive(Debug)]
 pub struct Error(String);

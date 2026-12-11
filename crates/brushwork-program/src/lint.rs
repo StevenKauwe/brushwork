@@ -8,6 +8,9 @@ use serde::Serialize;
 
 use crate::{
     Brushstroke, Error, Program, Region, StrokeWidth,
+    color::{lab, lightness},
+    expand::Resolved,
+    figure::Regions,
     region::{Mask, Polygon},
     render::canvas,
 };
@@ -100,21 +103,6 @@ fn advice(rule: &str) -> (&'static str, &'static str) {
         ),
         _ => ("space a carry stroke's points 1-3 px apart (resample the path)", "none known: the stroke's shape stays, only its colour steps get finer"),
     }
-}
-
-fn linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-
-fn lab(rgb: [f32; 3]) -> [f32; 3] {
-    let [r, g, b] = rgb.map(|c| linear(c.clamp(0., 1.)));
-    let xyz = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883];
-    let f = xyz.map(|t| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16. / 116. });
-    [116. * f[1] - 16., 500. * (f[0] - f[1]), 200. * (f[1] - f[2])]
-}
-
-fn lightness(rgb: [f32; 3]) -> f32 {
-    lab(rgb)[0]
 }
 
 /// A point of a stroke's footprint: its pixel, how far along the stroke (0 to 1), and whether it is on the centre line.
@@ -213,7 +201,7 @@ fn mean(v: &[f32]) -> f32 {
 
 /// Lay `program` as `render` does and report where it breaks a principle.
 pub fn lint(program: &Program, focus: Option<&Focus>) -> Result<Report, Error> {
-    let (ground, passes, item_ends) = program.resolve_items()?;
+    let Resolved { ground, passes, item_ends, regions } = program.resolve_items()?;
     let mut painting = canvas(program, ground);
     let size = painting.size();
     let mut masks = HashMap::<&Region, Mask>::new();
@@ -299,7 +287,7 @@ pub fn lint(program: &Program, focus: Option<&Focus>) -> Result<Report, Error> {
         }
     }
 
-    let thickness = thickness(&painting, size, program, focus)?;
+    let thickness = thickness(&painting, size, &regions, focus)?;
     if thickness.light_over_dark < LIGHT_OVER_DARK {
         findings.push(finding(
             "thickness-inverted",
@@ -354,10 +342,10 @@ fn carry_rungs(stroke: &Brushstroke) -> Option<String> {
         .then(|| format!("carry changes the colour by ΔE {step:.1} from one piece to the next (points up to {longest:.1} px apart): it prints rungs."))
 }
 
-fn thickness(painting: &brushwork::Painting, size: [usize; 2], program: &Program, focus: Option<&Focus>) -> Result<Thickness, Error> {
+fn thickness(painting: &brushwork::Painting, size: [usize; 2], regions: &Regions, focus: Option<&Focus>) -> Result<Thickness, Error> {
     let polygon = match focus {
         Some(Focus::Region(name)) => {
-            let r = program.regions.get(name).ok_or_else(|| Error::at("--focus", format!("unknown region {name:?}")))?;
+            let r = regions.get(name).ok_or_else(|| Error::at("--focus", format!("unknown region {name:?}")))?;
             Some(Polygon::new(r))
         }
         _ => None,

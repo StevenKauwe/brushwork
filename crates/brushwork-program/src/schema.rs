@@ -6,7 +6,10 @@ use serde::{
 };
 use serde_json::value::RawValue;
 
-use crate::{Error, Nib, Region};
+use crate::{
+    Error, Nib, Region,
+    figure::{Figure, FigureMap},
+};
 
 pub(crate) const FORMAT: &str = "brushwork-program/1";
 
@@ -28,6 +31,8 @@ pub struct Program {
     pub(crate) brushes: BTreeMap<String, Brush>,
     #[serde(default)]
     pub(crate) regions: BTreeMap<String, Arc<Region>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) figures: BTreeMap<String, Figure>,
     pub(crate) passes: Vec<Pass>,
 }
 
@@ -79,6 +84,7 @@ impl TryFrom<Members> for Program {
             palette: member(&mut fields, "palette")?.unwrap_or_default(),
             brushes: named_objects(&mut fields, "brushes")?,
             regions: named_objects(&mut fields, "regions")?,
+            figures: member::<FigureMap>(&mut fields, "figures")?.map(|m| m.0).unwrap_or_default(),
             passes: passes.into_iter().enumerate().map(|(i, raw)| object(raw, &format!("passes[{i}]"))).collect::<Result<_, _>>()?,
         };
         if let Some(key) = fields.keys().next() {
@@ -224,7 +230,7 @@ pub(crate) enum Item {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
-pub(crate) enum Named<T> {
+pub enum Named<T> {
     Name(String),
     Inline(T),
 }
@@ -249,12 +255,12 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Named<T> {
     }
 }
 
-pub(crate) type Color = Named<Mixture>;
+pub type Color = Named<Mixture>;
 pub(crate) type RegionRef = Named<Arc<Region>>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Mixture {
+pub struct Mixture {
     pub mix: Vec<(Color, f64)>,
 }
 
@@ -344,7 +350,7 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 }
 
 // An omitted member is optional, but a supplied member must have its JSON type.
-fn supplied<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+pub(crate) fn supplied<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
@@ -418,7 +424,7 @@ pub(crate) struct ColorsBy {
 
 // Require named fields even inside a flattened generator. Serde structs otherwise
 // also accept positional arrays, such as [30, []] in place of a colour plan.
-fn object_fields<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D, expected: &'static str) -> Result<T, D::Error> {
+pub(crate) fn object_fields<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D, expected: &'static str) -> Result<T, D::Error> {
     struct Object<T>(&'static str, std::marker::PhantomData<T>);
     impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Object<T> {
         type Value = T;

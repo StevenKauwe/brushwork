@@ -13,6 +13,7 @@ A program describes a canvas and an ordered series of passes. The CPU renderer e
 | `palette` | Object mapping names to colours | Empty |
 | `brushes` | Object mapping names to brush settings | Empty |
 | `regions` | Object mapping names to polygons | Empty |
+| `figures` | Object mapping names to construction figures | Empty |
 | `passes` | Array of passes in drawing order | Required. An empty array produces the lit ground |
 
 | Canvas field | Type and meaning | Default or limit |
@@ -54,6 +55,68 @@ A region has required `points`, an array of 3 through 4096 `[x,y]` number pairs,
 With `smooth` true the region's outline is the closed centripetal Catmull-Rom spline through its points instead of their polygon. Repeated consecutive points are dropped (the last point too when it repeats the first). Each segment from `p1` to `p2`, with neighbours `p0` and `p3`, is the cubic Hermite curve with end tangents `m1 = d1 × ((p1 − p0) / d0 − (p2 − p0) / (d0 + d1) + (p2 − p1) / d1)` and `m2 = d1 × ((p2 − p1) / d1 − (p3 − p1) / (d1 + d2) + (p3 − p2) / d2)`, where each `d` is the square root of the distance between its two points, evaluated in double precision at `n` even parameter steps from `p1` (exclusive of `p2`), `n = max(1, ceil(3 × L))` with `L` the longest of `|m1| / 3`, `|m2| / 3` and `|p2 − p1 − (m1 + m2) / 3|`, so no piece is longer than 1 px. That polygon then stands for the region everywhere: coverage, feather, masks, outline fields and the 4,000,000-cell limit. The written program keeps the original points and `smooth`. With fewer than three distinct points the outline is the points themselves.
 
 Coverage uses the even–odd crossing rule. A hole traced inside the outer ring (through a slit) is cut out, but any part of it that lies outside the outer ring is filled: crop holes to the outer ring. With zero feather it is 1 inside and 0 outside. With positive feather, let `d` be the distance to the nearest polygon segment, positive inside and negative outside. Set `t = clamp(0.5 + d / (2 × feather), 0, 1)`. Coverage is `t × t × (3 − 2 × t)`, reaching 0 and 1 one feather distance from the edge. Clip masks sample this at pixel centres in the feathered bounds intersected with the canvas. Pieces using the same region share its mask.
+
+## Figures
+
+A figure constructs named regions and a face value plan. It lays no strokes. Name each figure with a nonempty string containing no dot. One head unit is the height from crown to chin. In each joint frame, x runs to the subject's left, y up and z forward out of the face.
+
+| Figure field | Type and meaning | Default or limit |
+| --- | --- | --- |
+| `canon` | Built-in name `"loomis-head"` or inline canon object | Required |
+| `stretch` | Multipliers `[sx,sy,sz]` in each joint's local axes | `[1,1,1]`, each positive |
+| `place` | Root origin `at:[x,y]` in canvas px and positive `scale` in px per head unit | Exactly one of `place` and `fit` |
+| `pose` | Object mapping joint names to `[yaw,pitch,roll]` in degrees | Zero angles for omitted joints |
+| `fit` | Object mapping canon landmarks to canvas `[x,y]` or `[x,y,weight]` | At least three. Positive weight defaults to the canon weight. Only non-root joints may also have a pose |
+| `feather` | Region feather in canvas px | 2, nonnegative |
+| `light` | Direction, optional colour key and value adjustments below | Optional |
+
+### Canon
+
+A canon has a string `name`, a nonempty `joints` array, a `solids` array and a `landmarks` object. Optional `notes` are an array of strings. Each joint has a unique `name` and an optional `at:[x,y,z]`, default zero. The first joint is the root and has no parent. Every other joint's `parent` names an earlier joint and its `at` gives its origin in that parent's frame.
+
+Each solid has a unique `name`, a `joint` and exactly one kind. All positions, radii and sizes below are in local head units.
+
+| Kind | Fields |
+| --- | --- |
+| `sphere` | `centre:[x,y,z]` and positive `radius` |
+| `ellipsoid` | `centre` and positive `radii:[a,b,c]` along x, y and z |
+| `capsule` | Endpoints `from`, `to` and positive `radius` |
+| `box` | `centre` and positive full `size:[w,h,d]` along x, y and z |
+| `planes` | An `inside` point, `vertices` mapping names to points and `faces` mapping names to ordered loops of at least three distinct existing vertices |
+
+Each landmark maps a name to `{joint,at,weight?}`. Its positive fit weight defaults to 1. Optional `occlusion` maps face names to numbers from 0 to 1, default 0. Optional `guides` is an array. A sphere or ellipsoid guide has `{name,on,normal,offset}`, where `on` names the solid. The plane is `n·p = offset` with unit normal n and p relative to the centre. For radii r it must cut the surface, `|offset| < |r × n|` where the multiplication is componentwise. A planes guide has `{name,on,through}` with at least two vertex names in traversal order.
+
+Each vertex, face, landmark, occlusion entry or guide with suffix `-l` also supplies its `-r` counterpart. Reflect x for vertex and landmark positions and for section normals. Replace `-l` vertex references in mirrored faces and through guides with `-r`. Reverse the mirrored face loop. Mirrored occlusion has the same value. An authored name colliding with a copy is an error. Solids and joints retain their authored names.
+
+### Pose and fit
+
+Stretch every position componentwise before posing, including joint offsets, endpoints, inside points and landmarks. Stretch box sizes and ellipsoid radii along their axes. A stretched sphere has radii `radius × [sx,sy,sz]`. Multiply capsule radius by `cbrt(sx × sy × sz)`. Construct guide sections on the original surface, then stretch their points.
+
+With standard right-handed rotations on column vectors, `R = Ry(yaw) Rx(−pitch) Rz(−roll)`. Positive yaw turns the face toward canvas right, positive pitch lifts the chin and positive roll tips the crown clockwise. The root has world rotation R and origin zero. For a child, `W = Wparent R` and `origin = origin_parent + Wparent at` using the stretched offset. Its stretched point p is at `origin + W p = [X,Y,Z]`. Orthographic projection gives `[tx + scale × X, ty − scale × Y]` with `[tx,ty] = place.at`. Larger Z is nearer.
+
+Fit holds the supplied child angles fixed and solves for root yaw, pitch, roll, tx, ty and ln(scale). Each observation contributes two residuals `sqrt(weight) × (projected − placed)`. Try yaw −60, −30, 0, 30, 60 in order, each at pitch −30, 0, 30 and roll 0. Start translation at the weighted canvas centroid. Start scale at the weighted RMS distance of the targets from their centroid divided by the corresponding distance for the stretched landmarks projected at zero pose and unit scale.
+
+Use Levenberg–Marquardt for up to 200 iterations per start. Forward differences use `h = 1e−6 × max(1, |qⱼ|)`. For `A = JᵀJ`, add `λ × (Aⱼⱼ + 1e−9)` to each diagonal, starting at λ = 0.001. Accept a decrease in squared residuals and divide λ by 3, down to 1e−9. Otherwise multiply λ by 4 and retry until λ exceeds 1e9. Stop when every step component has magnitude below 1e−10. Take the lowest final sum of squares, keeping the earlier start on a tie. Report `rms = sqrt(sum of squares / sum of weights)` and each fitted point's unweighted `fitted − placed` vector in px.
+
+### Projected regions and guides
+
+Each solid S of figure F supplies region `F.S`. For an ellipsoid with `M = W diag(radii)`, use the first two rows M₂. The two eigenvectors of `M₂ M₂ᵀ` give the projected ellipse axes, and the square roots of its eigenvalues give their lengths before canvas scaling. Sample 72 evenly spaced parameter angles. A capsule outline is the convex hull of two 72-point circles at its projected ends. Their radius in px is the stretched radius times scale. For a box take the hull of its eight projected corners, and for planes take the hull of all projected vertices. Hulls use Andrew's monotone chain.
+
+Each planes face gives `F.S.face`. A box has `front` (+z), `back` (−z), `left` (+x), `right` (−x), `top` (+y) and `bottom` (−y). Normalize the Newell normal of the stretched face loop, flip it when its dot product with `centroid − inside` is negative, then rotate it into camera space. A face with normal z > 0 is visible. Its region uses the projected face loop and the figure feather. A hidden face keeps its region name with three identical points at its projected centroid and zero feather, giving zero coverage. Regions work in stroke clips, generators and lint focus. A generated region name clashing with an existing one is an error.
+
+Sample each section guide at 240 even angles on its unit-sphere circle. Consecutive samples whose stretched ellipsoid surface normals have positive camera z form one visible polyline, including across the sampling seam. A through segment is visible when its stretched midpoint minus the stretched inside point has positive z after rotation.
+
+### Light and value plan
+
+`light.from:[x,y,z]` gives the nonzero direction toward the light in camera space, with x right, y up and z toward the viewer. Normalize it to L. With no light object use the viewing direction `[0,0,1]`. For every face, including hidden ones, `k = normal·L` gives class `shadow` for k ≤ 0, `half-tone` for 0 < k < 0.5 and `light` for k ≥ 0.5. Optional `light.occlusion` entries in [0,1] override canon entries per face, with the same mirroring.
+
+Optional `light.key` is an array of at least two colours in any palette form. Resolve to 8-bit sRGB and take the lowest and highest CIE L*, lo and hi. Set `Y(l) = ((l+16)/116)³` above 8, otherwise `l/903.3`. Its inverse is `L(y) = 116 cbrt(y) − 16` above 0.008856, otherwise `903.3 y`. The planned value starts at `L(Y(lo) + (Y(hi) − Y(lo)) × max(k,0) × (1 − occlusion))`.
+
+With `core:{width,depth}`, subtract `depth × max(0, 1 − |k|/width)`. Width is in (0,1] and depth is nonnegative L*. With nonnegative `reflect` and k < 0, add `reflect × min(−k,1)` L*. Clamp to [lo,hi]. With integer `steps` N ≥ 2, divide this interval into N equal-width bands and use the centre of the containing band. The upper endpoint belongs to the top band.
+
+Stable-sort the key by L*. At the range endpoints use the single nearest key colour. Otherwise bracket the planned L* with adjacent entries a and b. Bisect t in [0,1] for 40 iterations against the L* of the palette's 8-bit-rounded Kubelka–Munk mix, then round t to three decimal places. Suggest `{"mix":[[a,1−t],[b,t]]}`, retaining the key entries as written. At t = 0 or 1 use the single colour.
+
+Palette names `F.S.face` are added only when `light.key` is given. Nothing else changes what a palette name means. A generated name clashing with an existing palette entry is an error. In Rust, `figures(&program)` returns a report per figure with the solved placement and pose, fit measurements, face plan in ascending depth order (ties by region name), solid outlines, visible guide segments and all projected landmarks.
 
 ## Explicit stroke
 
@@ -168,9 +231,10 @@ brushwork-program render program.json out.png
 brushwork-program render program.json out.png --passes passes --reveal reveal --frames 12
 brushwork-program sheet program.json sheet.png --height 240
 brushwork-program lint program.json --focus 350,200,820,810
+brushwork-program figure program.json [--json] [--sheet out.png [--under image] [--crop x0,y0,x1,y1] [--zoom N]] [--painted image] [--drawn points.json]
 ```
 
-`expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The three name maps are empty. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
+`expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The palette, brush and region maps are empty and `figures` is omitted. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
 
 `render` writes an 8-bit RGB PNG. Its one line of JSON reports `brushstrokes`, engine `pieces`, `passes`, `width`, `height`, `render_ms` (elapsed milliseconds for expansion, laying and lighting), `rgb_sha256` (SHA-256 of the raw row-major RGB bytes) and the compile-time `target` triple. The optional pass directory receives `01-<name>.png`, `02-<name>.png` and so on. Slashes, backslashes and control characters in names become underscores.
 
@@ -179,6 +243,10 @@ brushwork-program lint program.json --focus 350,200,820,810
 `lint` lays the program as `render` does, writes no image, and warns where it breaks a rule in [principles.md](principles.md): a light laid at `wet` up to 0.4 into open paint at least 20 L* darker, over at least a third of its footprint, that lands at least 5 L* below its own colour and still shows in the finished painting (`light-into-open-dark`); the lightest quarter of the paint (by its colour's L*) less than 1.5 times as thick as the darkest quarter, measured inside `--focus` when one is given, or the focus less than 1.5 times as thick as the rest (`thickness-inverted`); a `carry` stroke at least 12 px wide whose colour steps by more than ΔE 3 from one piece to the next (`carry-rungs`). `--focus` takes a region name or a box `x0,y0,x1,y1`. Each warning names the item (`passes[3].items[12]`), a position, a suggested fix, that fix's risk and the principle; `--json` prints the same as JSON with the thickness ratios. It always exits 0: its warnings are advice.
 
 `sheet` places one scaled image per pass from left to right, preserving aspect ratio and separating panels with 8 px of the resolved ground colour. Height defaults to 240 px and must be a positive integer. A sheet needs at least one pass.
+
+`figure` prints each pose, fit RMS and residuals, and each visible face's region, class, k and planned L*. `--json` prints the full reports. With a canvas-sized `--painted` image, `painted_l` is the mean pixel L* weighted by the face mask's pixel-centre coverage. A hidden face or a face with zero sampled coverage has a null measurement. `--drawn` checks a painting's drawing against the construction: it reads `{figure: {landmark: [x,y]}}`, points placed where the painting puts each feature, and reports for each the `error` (drawn minus the construction's projected landmark) and `distance` in px, with their `rms`, as each report's `drawing` in `--json` and in the summary. The sheet marks each drawn point with an orange cross joined to the construction's point.
+
+`--sheet` writes a construction PNG over the canvas-sized `--under` image or the resolved ground colour. Crop to integer canvas bounds (default whole canvas), then resize with Lanczos3 at positive integer zoom (default 2). Overlay in screen pixels using sRGB blending and polygon coverage with 0.75 px feather. In far-to-near order, fill visible faces at alpha 0.18 in light `#ffd27a`, half-tone `#7fbf7f` or shadow `#6a78d8`, and outline each in 1 px `#3a2410` at alpha 0.8. Round-solid outlines are 1 px `#c8281e` at 0.6 and guides are 2 px `#e0281e` at 0.9. Landmarks are magenta 24-sided discs of radius 3 px. Placed fit points have cyan crosses with 6 px arms of width 2 px and a 2 px yellow line to each fitted point. With `--painted`, show available planned and measured L* as adjacent 10 × 10 px neutral-grey squares at the face centroid, planned on the left and measured on the right, with 1 px black borders.
 
 Checked-in paintings live in `docs/paintings/<name>/program.json`. Their sibling `replay.json` records `target`, `rgb_sha256`, `brushstrokes`, `width` and `height` from a render. Replay always verifies counts and dimensions. A matching build target also verifies the stored hash. On another target it compares two local renders byte for byte.
 
