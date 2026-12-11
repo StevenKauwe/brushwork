@@ -83,6 +83,8 @@ period's pigments from `pigments` in the palette and write each colour as one or
 [["cobalt blue", 1], ["zinc white", 3]]}`), named for what it paints ('cypress dark', 'cloud cream'). The engine mixes
 the parts as pigment (Kubelka-Munk), so chrome yellow and Prussian blue make a green. Do the rest on the canvas: `wet`
 mixes a stroke into the paint below while it is open, `alt` streaks a second, unmixed colour through the stroke.
+The photographed blues and greys sit lower in chroma than one pigment with white gives: break a blue with a little
+carmine or red earth, as letter 827 breaks a white (the first painter found the sky needed it).
 
 His red lakes have faded. In the Bedroom pictures the walls he called 'violet' or 'lilac' "are now light blue in all
 three Bedroom paintings", a "suspected shift from violet to blue"; in the first Bedroom's red floor geranium lake was
@@ -191,6 +193,10 @@ form. No detail below the stroke: a poppy is one dab. No colour the reference ha
   some bristles) and `carry` (the colour turning along the stroke). A third streak needs a second stroke.
 - **Half-dry paint.** He reworked "after the paint had partially dried". The engine knows paint as open or set; the
   profile treats the reworking as set (`"dry": true`).
+- **The darkest darks.** Prussian blue with carmine at full load renders at about L* 22-27; the photographed cypress
+  darks reach L* 14-22 (ledger paintings-C9, unproven). Key the darks as low as the paint goes and keep the values
+  above them in step.
+- **The weave.** Above about 0.02 the canvas lights as a regular diagonal hatch (ledger paintings-C8, being fixed).
 - **Faded colour.** The engine paints a colour as it is mixed; the reference shows his lakes faded. The profile paints
   the faded state, because that is what is measured.
 

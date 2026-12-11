@@ -72,7 +72,7 @@ starting points: render and look.
 | colour | mixture | resolves to | reference |
 |---|---|---|---|
 | background rub | brown earth 2, red earth 1 | `#4a2b1b` | `#4a2717` |
-| forehead light | lead white 3, yellow ochre 2, red earth 0.3 | `#d19355` | `#c0996a` |
+| forehead light | lead white 7, yellow ochre 1.5, red earth 0.25, bone black 0.03 | `#bc9e70` | `#c0996a` |
 | flesh middle | yellow ochre 3, lead white 1, vermilion 0.5, brown earth 0.3 | `#9e663c` | `#a56e41` |
 | lips | red earth 2, vermilion 1, brown earth 0.5 | `#773823` | `#7a3b1e` |
 | hood | bone black 4, French ultramarine 1 | `#181818` | `#15171d` |
