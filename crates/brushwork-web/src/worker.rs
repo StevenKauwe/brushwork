@@ -42,15 +42,11 @@ fn progress(f: f32) {
     }
 }
 
-/// The painted region (`w` x `h` at the top left of brushwork's canvas) of a frame, as RGBA.
-fn crop(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let (w, h) = (w.min(brushwork::WI), h.min(brushwork::HI));
-    let mut out = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        for px in rgb[y * brushwork::WI * 3..(y * brushwork::WI + w) * 3].as_chunks::<3>().0 {
-            out.extend_from_slice(px);
-            out.push(255);
-        }
+/// The painted region's RGB pixels with opaque alpha for the page.
+fn rgba(rgb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgb.len() / 3 * 4);
+    for &[r, g, b] in rgb.as_chunks::<3>().0 {
+        out.extend_from_slice(&[r, g, b, 255]);
     }
     out
 }
@@ -58,7 +54,9 @@ fn crop(rgb: &[u8], w: usize, h: usize) -> Vec<u8> {
 /// Paint `shapes` (given in the `w` x `h` region's own pixels) on the CPU and return the region as RGBA.
 pub fn paint(shapes: Vec<scene::Shape>, light: scene::Light, seed: u32, w: usize, h: usize) -> Vec<u8> {
     brushwork::set_style(scene::STYLE);
-    crop(&brushwork::paint_frame(&scene::film(shapes, light, w as f64), 0.0, seed), w, h)
+    let film = scene::film(shapes, light, w as f64);
+    let size = [w.min(brushwork::WI), h.min(brushwork::HI)];
+    rgba(&brushwork::paint_frame_in(&film, 0.0, seed, [0, 0], size))
 }
 
 /// One paint request from the page.
@@ -140,8 +138,10 @@ async fn paint_request(r: Request) -> (Vec<u8>, &'static str) {
     if GPU.with(Cell::get) == Gpu::Ready && !r.cpu {
         brushwork::set_style(scene::STYLE);
         brushwork::set_backend(brushwork::Backend::Gpu);
-        match brushwork::paint_frame_async(&scene::film(r.shapes.clone(), r.light, r.w as f64), 0.0, r.seed).await {
-            Ok(rgb) => return (crop(&rgb, r.w, r.h), "gpu"),
+        let film = scene::film(r.shapes.clone(), r.light, r.w as f64);
+        let size = [r.w.min(brushwork::WI), r.h.min(brushwork::HI)];
+        match brushwork::paint_frame_async_in(&film, 0.0, r.seed, [0, 0], size).await {
+            Ok(rgb) => return (rgba(&rgb), "gpu"),
             Err(why) => {
                 let fails = FAILS.with(|f| f.replace(f.get() + 1)) + 1;
                 GPU.with(|g| g.set(if fails < 2 { Gpu::Failed } else { Gpu::Missing }));
@@ -196,4 +196,27 @@ pub fn worker_start() {
             run_queue().await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_gets_the_region_of_the_whole_frame() {
+        brushwork::set_style(scene::STYLE);
+        let (w, h) = (768, 432);
+        let shapes = scene::sample(w as f64, h as f64);
+        let light = scene::Light::default();
+        let whole = brushwork::paint_frame(&scene::film(shapes.clone(), light, w as f64), 0.0, 1);
+        let page = paint(shapes, light, 1, w, h);
+        assert_eq!(page.len(), w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * brushwork::WI + x) * 3;
+                let j = (y * w + x) * 4;
+                assert_eq!(page[j..j + 4], [whole[i], whole[i + 1], whole[i + 2], 255], "page pixel at ({x}, {y})");
+            }
+        }
+    }
 }
