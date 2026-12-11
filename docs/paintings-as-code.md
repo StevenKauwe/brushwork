@@ -78,6 +78,17 @@ grading from the light into the shadow along its path (`carry`, with `pickup` ab
 - Vary their length and direction, and let the shadow planes cut across them: one family of evenly spaced curves
   reads as combed.
 
+**A plane that must hold its value goes in at `wet` 0.3 or less.** Laid wet into an open middle tone, a plane mixes
+toward it: probed with a dark at L* 30 into a middle at L* 49 (load 0.8), the plane's core reached L* 32.8 at wet 0.3,
+34.6 at 0.5 and 39.5 at 0.8 (30.4 dry). Each further 0.1 of wet costs about 2 L* for a softer edge. Lay the plane
+at 0.3 for its value, then lose the edge that should be lost with a wet half-tone laid after it.
+
+**A small feature is pulls clipped to its traced shape, not separate leaves.** A leaf tapers to points at both ends
+and keeps a crisp side at low wet, so small neighbouring planes (a nostril's wedge, two lips) part into blobs,
+lozenges or a bow tie, with ground between them. Trace the feature's shape on the grid, as you would an eye's
+opening, and lay each plane as one or two pulls clipped to it: the planes abut, their ends are the shape's, and the
+clip's feather sets the edge.
+
 Regions (`regions`) are scaffolds: name each mass once and reuse it to clip strokes and feed generators. Generators
 (`fill`, `scatter`) take a seed; each touch's seed comes from its place, so you can grow a region without the other
 strokes moving. A generator's `colors` are weighted, so one `scatter` can lay a field of broken colour; its `alt`
@@ -176,7 +187,9 @@ scattered ones cannot.
 - The scores have noise: moving only a program's seeds moves `value` by about 0.01. Differences smaller than that
   are not differences; choose between such revisions by eye, and keep each pass's seeds fixed while you change
   another pass, so one edit doesn't reshuffle everything. Derive each generator's seed from a stable name (its section and passage), not
-  a running counter: a passage inserted mid-list then leaves every other passage's touches where they were.
+  a running counter: a passage inserted mid-list then leaves every other passage's touches where they were. Do this
+  from the first render: keying seeds late re-deals every passage once, and that one re-deal moves the scores by as
+  much as most revisions.
 
 ## 2 · The loop
 
