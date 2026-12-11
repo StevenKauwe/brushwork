@@ -3,7 +3,7 @@ mod canon;
 mod data;
 mod fit;
 pub(crate) mod plan;
-mod pose;
+pub(crate) mod pose;
 mod project;
 
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
@@ -11,8 +11,8 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 use serde::Serialize;
 
 use crate::{Error, Program, Region, schema::Color};
-use canon::{positive, positive_axes};
-use data::Canon;
+use canon::{positive, positive_axes, solid_path};
+pub(crate) use data::{Canon, Joint, Shape, Solid};
 use pose::{V3, frames, unit};
 use project::{Lighting, View};
 
@@ -85,12 +85,12 @@ pub struct ProjectedLandmark {
 }
 
 impl Figure {
-    fn construct(&self, name: &str) -> Result<FigureReport, Error> {
+    fn construct(&self, name: &str) -> Result<(FigureReport, Canon), Error> {
         let path = format!("figures.{name}");
         if name.is_empty() || name.contains('.') {
             return Err(Error::at(&path, "figure names must be nonempty and contain no dot"));
         }
-        let canon = Canon::load(&self.canon, &format!("{path}.canon"))?;
+        let canon = Canon::load(&self.canon, &self.attach, &path)?;
         positive_axes(self.stretch, &format!("{path}.stretch"))?;
         if self.feather < 0. || !(self.feather as f32).is_finite() {
             return Err(Error::at(&format!("{path}.feather"), "expected a finite nonnegative region feather"));
@@ -122,7 +122,7 @@ impl Figure {
             lighting.from = unit(light.from).ok_or_else(|| Error::at(&format!("{path}.light.from"), "expected a nonzero light direction"))?;
             lighting.occlusion.extend(canon.occlusions(&light.occlusion, &format!("{path}.light.occlusion"))?);
         }
-        let frames = frames(&canon, self.stretch, &pose);
+        let frames = frames(&canon.joints, self.stretch, &pose);
         let view = |joint: &str| View { frame: frames[joint], place, stretch: self.stretch };
         let mut landmarks = Vec::new();
         for (name, landmark) in &canon.landmarks {
@@ -136,7 +136,7 @@ impl Figure {
         let mut solids = Vec::new();
         let mut by_name = BTreeMap::new();
         for (i, solid) in canon.solids.iter().enumerate() {
-            let field = format!("{path}.canon.solids[{i}].{}", solid.shape.kind());
+            let field = format!("{}.{}", solid_path(&path, i, canon.solids.len() - self.attach.len()), solid.shape.kind());
             solids.push(view(&solid.joint).solid(solid, &format!("{name}.{}", solid.name), &field, &lighting, &mut faces)?);
             by_name.insert(&solid.name, solid);
         }
@@ -146,7 +146,7 @@ impl Figure {
             let solid = by_name[&guide.on];
             guides.push(view(&solid.joint).guide(guide, solid, &format!("{path}.canon.guides[{i}]"))?);
         }
-        Ok(FigureReport { name: name.to_owned(), canon: canon.name, place, pose, fit, faces, solids, guides, landmarks })
+        Ok((FigureReport { name: name.to_owned(), canon: canon.name.clone(), place, pose, fit, faces, solids, guides, landmarks }, canon))
     }
 }
 
@@ -154,6 +154,7 @@ pub(crate) type Regions = BTreeMap<String, Arc<Region>>;
 
 pub(crate) struct Construction<'a> {
     pub reports: Vec<FigureReport>,
+    pub canons: BTreeMap<String, Canon>,
     pub regions: Cow<'a, Regions>,
     pub palette: Cow<'a, BTreeMap<String, Color>>,
 }
@@ -161,9 +162,11 @@ pub(crate) struct Construction<'a> {
 impl<'a> Construction<'a> {
     pub fn new(program: &'a Program) -> Result<Self, Error> {
         let mut reports = Vec::new();
+        let mut canons = BTreeMap::new();
         let mut regions = Cow::Borrowed(&program.regions);
         for (name, figure) in &program.figures {
-            let report = figure.construct(name)?;
+            let (report, canon) = figure.construct(name)?;
+            canons.insert(name.clone(), canon);
             let feather = figure.feather as f32;
             let solids = report.solids.iter().map(|s| (&s.region, &s.outline, feather));
             let faces = report.faces.iter().map(|f| (&f.region, &f.points, if f.visible { feather } else { 0. }));
@@ -188,7 +191,7 @@ impl<'a> Construction<'a> {
         }
         let mut palette = Cow::Borrowed(&program.palette);
         plan::plan_keys(&program.figures, &mut reports, &mut palette)?;
-        Ok(Self { reports, regions, palette })
+        Ok(Self { reports, canons, regions, palette })
     }
 }
 

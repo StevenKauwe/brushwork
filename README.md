@@ -320,6 +320,15 @@ from a flicker that was once seen in a film:
 runs them on the GPU. For a rendered film, `flickscan <dir> <first> <last>` lists any block that changes for a frame
 or two and reverts while its surroundings hold still.
 
+Programs animate by carrying strokes expanded once at rest (skinning). The tests in
+[`crates/brushwork-program/tests/animation.rs`](crates/brushwork-program/tests/animation.rs) cover the rest painting,
+motion and surface fade with `the_rest_frame_is_the_static_painting`, `a_repose_moves_strokes_rather_than_replacing_them`
+and `a_plane_turning_away_fades_out_without_a_pop`. They check stream wraps, loop tangents and silhouette depth with
+`a_stream_touch_wraps_invisibly`, `a_loop_is_seamless` and `depth_is_continuous_across_an_outline`.
+`a_point_far_outside_its_solid_moves_like_a_point_beside_it` holds a far point's lifted depth within its solid's.
+[`docs/animations/the-milkmaid`](docs/animations/the-milkmaid) is the worked example: the Milkmaid breathing and
+glancing, her milk flowing, 4 s at 12 fps (`brushwork-program animate <program> <dir>`).
+
 ## Switches
 
 `OIL_BACKEND=gpu` picks the GPU. Photo painting reads `OIL_NOCTURNE`, `OIL_ATTENTION`, `OIL_KEY` and `OIL_GROUND`

@@ -112,8 +112,8 @@ fn minimise(mut q: Params, data: &[Observation<'_>], diagonal_floor: f64) -> (Pa
 }
 
 pub(super) fn fit(canon: &Canon, figure: &Figure, targets: &BTreeMap<String, Vec<f64>>, path: &str) -> Result<(V3, Place, FitReport), Error> {
-    let posed = frames(canon, figure.stretch, &figure.pose);
-    let rest = frames(canon, figure.stretch, &BTreeMap::new());
+    let posed = frames(&canon.joints, figure.stretch, &figure.pose);
+    let rest = frames(&canon.joints, figure.stretch, &BTreeMap::new());
     let mut data = Vec::new();
     for (name, target) in targets {
         let field = format!("{path}.{name}");

@@ -239,3 +239,61 @@ fn figure_measures_feathered_pixel_coverage() {
     assert!(front["planned_l"].is_null());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn render_and_expand_at_match_the_animation_frames() {
+    let dir = directory("animation");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/animation.json");
+    let out = dir.join("at.png");
+    let reveal = dir.join("reveal");
+    let passes = dir.join("passes");
+    let arg = Path::new::<str>;
+    let stats: Value = serde_json::from_slice(&command(&[
+        arg("render"),
+        &source,
+        &out,
+        arg("--at"),
+        arg("2"),
+        arg("--passes"),
+        &passes,
+        arg("--reveal"),
+        &reveal,
+        arg("--frames"),
+        arg("2"),
+    ]))
+    .unwrap();
+    assert_eq!(fs::read(&out).unwrap(), fs::read(reveal.join("frame-002.png")).unwrap());
+    assert_eq!(fs::read(&out).unwrap(), fs::read(passes.join("05-background.png")).unwrap());
+    let explicit = command(&[arg("expand"), &source, arg("--at"), arg("2")]);
+    let expanded: Value = serde_json::from_slice(&explicit).unwrap();
+    assert!(expanded.get("timeline").is_none() && expanded.get("figures").is_none());
+    let replay = dir.join("expanded.json");
+    fs::write(&replay, explicit).unwrap();
+    let painted: Value = serde_json::from_slice(&command(&[arg("render"), &replay, &out])).unwrap();
+    assert_eq!(painted["rgb_sha256"], stats["rgb_sha256"]);
+
+    let frames = dir.join("frames");
+    let lines = String::from_utf8(command(&[arg("animate"), &source, &frames, arg("--first"), arg("0"), arg("--last"), arg("1")])).unwrap();
+    let program = Program::from_json(&fs::read_to_string(&source).unwrap()).unwrap();
+    assert_eq!(fs::read_dir(&frames).unwrap().count(), 2);
+    assert_eq!(lines.lines().count(), 2);
+    for (k, line) in lines.lines().enumerate() {
+        let frame: Value = serde_json::from_str(line).unwrap();
+        let t = program.frame_time(k);
+        assert_eq!(frame["frame"], k);
+        assert_eq!(frame["t"], t);
+        let rgb = image::open(frames.join(format!("f{k:05}.png"))).unwrap().into_rgb8().into_raw();
+        assert_eq!(frame["rgb_sha256"], format!("{:x}", Sha256::digest(&rgb)));
+        assert_eq!(rgb, brushwork_program::render_at(&program, t).unwrap().rgb);
+        assert_ne!(frame["rgb_sha256"], stats["rgb_sha256"]);
+    }
+    for args in [
+        vec![arg("animate"), &replay, &frames],
+        vec![arg("animate"), &source, &frames, arg("--last"), arg("48")],
+        vec![arg("expand"), &source, arg("--at"), arg("NaN")],
+        vec![arg("render"), &source, &out, arg("--at"), arg("inf")],
+    ] {
+        assert!(!Command::new(env!("CARGO_BIN_EXE_brushwork-program")).args(args).output().unwrap().status.success());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

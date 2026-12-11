@@ -4,24 +4,10 @@ use std::{collections::BTreeMap, fmt, marker::PhantomData};
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use super::pose::V3;
-use crate::schema::{Color, Named, object_fields, supplied};
-
-// Read objects directly from the JSON deserializer to retain the position of a bad field.
-// In particular, JSON objects in the canon are never serde's positional array form of a struct.
-#[derive(Deserialize)]
-#[serde(bound(deserialize = "T: Deserialize<'de>"))]
-struct Object<T>(#[serde(deserialize_with = "object")] T);
-
-fn object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<T, D::Error> {
-    object_fields(de, "an object")
-}
+use crate::schema::{Color, Named, Object, objects, read_object, supplied};
 
 fn optional_object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<Option<T>, D::Error> {
-    object(de).map(Some)
-}
-
-fn objects<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<Vec<T>, D::Error> {
-    Vec::<Object<T>>::deserialize(de).map(|v| v.into_iter().map(|o| o.0).collect())
+    read_object(de).map(Some)
 }
 
 fn unique<'de, T: Deserialize<'de>, D: Deserializer<'de>>(de: D) -> Result<BTreeMap<String, T>, D::Error> {
@@ -67,14 +53,16 @@ fn weight() -> f64 {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Figure {
     pub(super) canon: Named<Box<Canon>>,
+    #[serde(default, deserialize_with = "objects", skip_serializing_if = "Vec::is_empty")]
+    pub(super) attach: Vec<Solid>,
     #[serde(default = "unit_stretch")]
-    pub(super) stretch: V3,
+    pub(crate) stretch: V3,
     #[serde(default, deserialize_with = "optional_object", skip_serializing_if = "Option::is_none")]
-    pub(super) place: Option<Place>,
+    pub(crate) place: Option<Place>,
     #[serde(default, deserialize_with = "unique", skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) pose: BTreeMap<String, V3>,
     #[serde(default, deserialize_with = "fit_points", skip_serializing_if = "Option::is_none")]
-    pub(super) fit: Option<BTreeMap<String, Vec<f64>>>,
+    pub(crate) fit: Option<BTreeMap<String, Vec<f64>>>,
     #[serde(default = "feather")]
     pub(super) feather: f64,
     #[serde(default, deserialize_with = "optional_object", skip_serializing_if = "Option::is_none")]
@@ -117,7 +105,7 @@ pub(super) struct Core {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Canon {
+pub(crate) struct Canon {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
@@ -126,16 +114,16 @@ pub(super) struct Canon {
     #[serde(deserialize_with = "objects")]
     pub solids: Vec<Solid>,
     #[serde(default, deserialize_with = "objects", skip_serializing_if = "Vec::is_empty")]
-    pub guides: Vec<Guide>,
+    pub(super) guides: Vec<Guide>,
     #[serde(default, deserialize_with = "unique", skip_serializing_if = "BTreeMap::is_empty")]
     pub occlusion: BTreeMap<String, f64>,
     #[serde(deserialize_with = "named_objects")]
-    pub landmarks: BTreeMap<String, Landmark>,
+    pub(super) landmarks: BTreeMap<String, Landmark>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Joint {
+pub(crate) struct Joint {
     pub name: String,
     #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
@@ -154,7 +142,7 @@ pub(super) struct Landmark {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "SolidFields")]
-pub(super) struct Solid {
+pub(crate) struct Solid {
     pub name: String,
     pub joint: String,
     #[serde(flatten)]
@@ -163,7 +151,7 @@ pub(super) struct Solid {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Shape {
+pub(crate) enum Shape {
     Sphere(Sphere),
     Ellipsoid(Ellipsoid),
     Capsule(Capsule),
@@ -209,21 +197,21 @@ impl TryFrom<SolidFields> for Solid {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Sphere {
+pub(crate) struct Sphere {
     pub centre: V3,
     pub radius: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Ellipsoid {
+pub(crate) struct Ellipsoid {
     pub centre: V3,
     pub radii: V3,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Capsule {
+pub(crate) struct Capsule {
     pub from: V3,
     pub to: V3,
     pub radius: f64,
@@ -231,14 +219,14 @@ pub(super) struct Capsule {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct BoxSolid {
+pub(crate) struct BoxSolid {
     pub centre: V3,
     pub size: V3,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Planes {
+pub(crate) struct Planes {
     pub inside: V3,
     #[serde(deserialize_with = "unique")]
     pub vertices: BTreeMap<String, V3>,

@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Brushstroke, Error, Program, Region, StrokeWidth, region::Mask};
+use crate::{Brushstroke, Error, ExpandedPass, Program, Region, StrokeWidth, region::Mask};
 use brushwork::{Painting, Picked, Sweep, Width, sweep_path};
 
 #[derive(Debug)]
@@ -99,15 +99,25 @@ impl Brushstroke {
 }
 
 pub fn render(program: &Program) -> Result<Rendered, Error> {
-    render_frames(program, false, |_, _| false, |_, _| Ok(()))
+    let start = Instant::now();
+    render_frames(program, program.resolve()?, start, false, |_, _| false, |_, _| Ok(()))
+}
+
+/// Render the painting expanded at time t in seconds.
+pub fn render_at(program: &Program, t: f64) -> Result<Rendered, Error> {
+    let start = Instant::now();
+    render_frames(program, program.resolve_at(t)?, start, false, |_, _| false, |_, _| Ok(()))
 }
 
 pub fn render_with(program: &Program, every: Option<usize>, on_frame: &mut dyn FnMut(Frame)) -> Result<Rendered, Error> {
     if every == Some(0) {
         return Err(Error::at("every", "frame interval must be positive"));
     }
+    let start = Instant::now();
     render_frames(
         program,
+        program.resolve()?,
+        start,
         true,
         |n, _| every.is_some_and(|step| n.is_multiple_of(step)),
         |frame, _| {
@@ -119,12 +129,12 @@ pub fn render_with(program: &Program, every: Option<usize>, on_frame: &mut dyn F
 
 pub(crate) fn render_frames(
     program: &Program,
+    (ground, passes): ([f32; 3], Vec<ExpandedPass>),
+    start: Instant,
     pass_frames: bool,
     at_stroke: impl Fn(usize, usize) -> bool,
     mut on_frame: impl FnMut(Frame, usize) -> Result<(), Error>,
 ) -> Result<Rendered, Error> {
-    let start = Instant::now();
-    let (ground, passes) = program.resolve()?;
     let mut painting = canvas(program, ground);
     let size = painting.size();
     let total = passes.iter().map(|p| p.strokes.len()).sum();

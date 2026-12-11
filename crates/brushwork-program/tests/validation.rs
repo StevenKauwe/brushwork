@@ -519,3 +519,118 @@ fn objects_require_field_names() {
     p["passes"][0]["items"][1]["stroke"]["nib"] = json!([7, 5, 0.3]);
     invalid(&p, "passes[0].items[1].stroke.nib");
 }
+
+fn animated() -> Value {
+    serde_json::from_str(include_str!("fixtures/animation.json")).unwrap()
+}
+
+#[test]
+fn item_bindings_identify_both_duplicate_paths_and_require_a_solid() {
+    let mut p = animated();
+    p["passes"][4]["items"][0]["scatter"]["id"] = json!("cap");
+    let error = Program::from_json(&p.to_string()).unwrap_err().to_string();
+    assert!(error.starts_with("passes[4].items[0].scatter.id:") && error.contains("passes[0].items[0].fill.id"), "{error}");
+    p["passes"][4]["items"][0]["scatter"]["id"] = json!("");
+    invalid(&p, "passes[4].items[0].scatter.id");
+    let mut p = animated();
+    p.as_object_mut().unwrap().remove("timeline");
+    for on in ["absent.cap", "maid.missing", "maid.head.cheek-l", "cap"] {
+        p["passes"][3]["items"][0]["stream"]["on"] = json!(on);
+        invalid(&p, "passes[3].items[0].stream.on");
+    }
+    for (field, value) in [("name", "head"), ("joint", "missing")] {
+        let mut p = animated();
+        p["figures"]["maid"]["attach"][0][field] = json!(value);
+        invalid(&p, &format!("figures.maid.attach[0].{field}"));
+    }
+}
+
+#[test]
+fn timelines_validate_frame_counts_targets_and_keys() {
+    for (field, value) in [
+        ("duration", json!(0)),
+        ("duration", json!(0.001)),
+        ("duration", json!(0.11)),
+        ("duration", json!(1e20)),
+        ("fps", json!(0)),
+        ("fps", json!(121)),
+        ("fps", json!(1.5)),
+        ("loop", json!(1)),
+    ] {
+        let mut p = animated();
+        p["timeline"][field] = value;
+        invalid(&p, &format!("timeline.{field}"));
+    }
+    for (target, keys, path) in [
+        ("figures.stranger.pose.head", json!([[0, [0, 0, 0]]]), "target"),
+        ("figures.maid.pose.missing", json!([[0, [0, 0, 0]]]), "target"),
+        ("figures.maid.place.scale", json!([[0, 2]]), "target"),
+        ("items.missing.opacity", json!([[0, 1]]), "target"),
+        ("items.cap.phase", json!([[0, 0]]), "target"),
+        ("items.cap.opacity", json!([[0, 1.01]]), "keys[0]"),
+        ("items.cap.opacity", json!([[0, -0.1]]), "keys[0]"),
+        ("items.cap.opacity", json!([[0, [1]]]), "keys[0]"),
+        ("items.milk.phase", json!([[2, 0], [2, 1]]), "keys[1]"),
+        ("items.milk.phase", json!([[3, 0], [1, 1]]), "keys[1]"),
+        ("items.milk.phase", json!([[-1, 0]]), "keys[0]"),
+        ("items.milk.phase", json!([[4.1, 0]]), "keys[0]"),
+        ("items.milk.phase", json!([]), "keys"),
+        ("figures.maid.pose.head", json!([[0, [1, 2]]]), "keys[0]"),
+        ("figures.maid.place.at", json!([[0, 1]]), "keys[0]"),
+    ] {
+        let mut p = animated();
+        p["timeline"]["tracks"] = json!([{"target":target,"keys":keys}]);
+        invalid(&p, &format!("timeline.tracks[0].{path}"));
+    }
+    let mut p = animated();
+    let track = p["timeline"]["tracks"][0].clone();
+    p["timeline"]["tracks"].as_array_mut().unwrap().push(track);
+    invalid(&p, "timeline.tracks[1].target");
+    let mut p = animated();
+    p["timeline"]["tracks"][0]["ease"] = json!("cubic");
+    invalid(&p, "timeline.tracks[0].ease");
+    p["timeline"]["tracks"][0] = json!(["items.milk.phase", "linear", [[0, 1]]]);
+    invalid(&p, "timeline.tracks[0]");
+}
+
+#[test]
+fn a_fit_supplies_the_root_and_placement_for_animation() {
+    let mut p = animated();
+    let figure = &mut p["figures"]["maid"];
+    figure.as_object_mut().unwrap().remove("place");
+    figure["fit"] = json!({"pit":[80,108],"shoulder-l":[123,115],"shoulder-r":[37,115],"brow":[80,59.25]});
+    for target in ["figures.maid.pose.chest", "figures.maid.place.at"] {
+        p["timeline"]["tracks"][0]["target"] = json!(target);
+        invalid(&p, "timeline.tracks[0].target");
+    }
+    p["timeline"]["tracks"][0]["target"] = json!("figures.maid.pose.head");
+    let p = Program::from_json(&p.to_string()).unwrap();
+    assert_eq!(p.expand_at(0.).unwrap(), p.expand().unwrap());
+    assert_eq!(p.expand_at(2.).unwrap()[2], p.expand().unwrap()[2]);
+    assert_ne!(p.expand_at(2.).unwrap()[1].strokes[0].path, p.expand().unwrap()[1].strokes[0].path);
+}
+
+#[test]
+fn streams_validate_touch_geometry_and_share_the_stroke_budget() {
+    for (field, value) in [
+        ("length", json!(0)),
+        ("length", json!(1201)),
+        ("count", json!(0)),
+        ("count", json!(513)),
+        ("width", json!(0)),
+        ("fade", json!(-1)),
+        ("path", json!([[0, 0]])),
+        ("widths", json!([1, 1])),
+        ("nib", json!({"width":1,"angle":0,"edge":1})),
+        ("bend", json!(2.1)),
+        ("color", json!("missing")),
+    ] {
+        let mut p = animated();
+        p["passes"][3]["items"][0]["stream"][field] = value;
+        invalid(&p, &format!("passes[3].items[0].stream.{field}"));
+    }
+    let mut p = example();
+    let stream = json!({"stream":{"seed":0,"path":[[0,0],[2,0]],"count":512,"length":1,"width":1,"color":"blue","tool":"round"}});
+    p["passes"] = json!([{"name":"full","items":vec![&stream;390]},{"name":"overflow","items":[stream]}]);
+    invalid(&p, "passes[1].items[0].stream");
+}

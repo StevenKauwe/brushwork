@@ -68,7 +68,7 @@ fn the_head_turns_lifts_and_tips_in_canvas_coordinates() {
 
 #[test]
 fn mirrored_faces_vertices_guides_and_landmarks() {
-    let canon = Canon::load(&Named::Name("loomis-head".into()), "canon").unwrap();
+    let canon = Canon::load(&Named::Name("loomis-head".into()), &[], "figures.maid").unwrap();
     let data::Shape::Planes(p) = &canon.solids[1].shape else { panic!() };
     for (a, b) in p.faces["cheek-l"].iter().zip(p.faces["cheek-r"].iter().rev()) {
         let [x, y, z] = p.vertices[a];
