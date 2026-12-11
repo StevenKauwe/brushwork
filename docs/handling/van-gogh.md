@@ -1,0 +1,203 @@
+# Handling profile: Vincent van Gogh
+
+This is the lesson that goes with [`van-gogh.json`](van-gogh.json). It says what the data means and why, with the
+evidence for it. The method (how to plan, paint, compare and revise) is in [paintings as code](../paintings-as-code.md)
+and is the same for every painter; nothing here changes the engine, the program format or the metric. Letters are quoted
+from the English translation of the edition at vangoghletters.org, by letter number.
+
+## What to look for first
+
+Van Gogh drew with the loaded brush. Three habits carry most of that:
+
+1. **The strokes follow the forms.** "What a funny thing the touch is, the brushstroke. Out of doors, exposed to the
+   wind, the sun, people's curiosity, one works as one can, one fills one's canvas regardless. Yet then one catches the
+   true and the essential – that's the most difficult thing. But when one returns to this study again after a time, and
+   orders one's brushstrokes in the direction of the objects – certainly it's more harmonious and agreeable to see"
+   (letter 801, September 1889). In the reference, *Wheat Field with Cypresses*, each area has its own stroke: crescents
+   and arcs in the sky, flames up the cypresses, diagonals through the wheat, waves along the hills, curls in the olive
+   bushes and the grass. The Met's study of *Mountains at Saint-Rémy*, painted in July 1889 on a canvas of about the
+   same size, finds "stylized swirling forms, thin and thick strokes, and systematic parallel lines adjacent to long
+   undulating veins", and "crescent markings that define the bright blue sky" (Pozzi et al. 2021).
+2. **The paint stands up.** "The present studies actually consist of a single flow of impasto" (letter 689, Arles,
+   1888). Of the cypress picture he painted beside the reference: "This one, which is impasted like the Monticellis"
+   (letter 784; the edition identifies it as *Cypresses*, F 620). In September 1889 he wrote of "other studies of mine
+   that were painted very quickly and with a thick impasto" (letter 800). The strokes are left as they are, ridges and
+   all, and the ground shows between them: "I hit the canvas with irregular strokes which I leave as they are, impastos,
+   uncovered spots of canvas" (letter 596); in *Mountains at Saint-Rémy*, "intermittent skips reveal the ground layer,
+   particularly in the sky and foreground" (Pozzi et al.).
+3. **Colour is pure and set against its complement; there is no black.** He chose his colours knowing it: "all the
+   colours that Impressionism has made fashionable are unstable, all the more reason boldly to use them too raw" (letter
+   595). Pozzi et al. speak of "Van Gogh's signature use of complementary colors, such as pink next to green and yellow
+   adjacent to purple". The darks are Prussian blue: in the Bedroom pictures, "It seems that dark Prussian blue was used
+   in the 'black' mirror frame" (Hendriks et al.); in *Mountains at Saint-Rémy* the dark contours are "most likely
+   Prussian blue", some with eosin red, "intended to be purple" (Pozzi et al.).
+
+No source gives a viewing distance for his pictures. The profile takes `view_deg` 20: about 2.6 m from a no. 30 canvas
+such as the reference (93.4 cm wide), a gallery distance at which a 5 mm stroke still subtends about 6 arcminutes and
+reads as a stroke, while neighbouring hues start to mix, as he counted on: "from a distance it softens the tones by
+breaking them up" (letter 827). Judge there (`--view-deg 20`), then look close up, where every stroke must stand up as a
+stroke. That is a closer view than Monet's 15 degrees, because the marks are the subject.
+
+## Grounds
+
+Ready-primed canvas, mostly the "'ordinary' quality that Van Gogh normally ordered in rolls of 10 or occasionally 5 m
+from the Paris firm Tasset et L'Hôte", which he cut and stretched himself (Hendriks et al., on the Bedroom series). The
+grounds are white, lead white and chalk, and vary from roll to roll: of the three Bedroom pictures, "each canvas support
+was prepared with a different commercial ground". At Arles, one layer of lead white and calcium carbonate, probably with
+a little zinc white (the Amsterdam Bedroom); from Saint-Rémy on, also "the particular type of two-layered ground with
+lithopone" (Hendriks et al.). *Mountains at Saint-Rémy* (July 1889) is on "a coarse plain weave linen, with a thin and
+warm-toned lead white-based oil ground", which shows in the skips "rendered rosy beige by the adjacent blue and green
+tonalities". In Paris he also painted on carton whose lead-white ground "appears to have been applied with a roller,
+which introduced a grainy texture" (Pozzi et al., *Roadway with Underpass*). The thread counts in these studies average
+about 10 to 18 threads to the cm, so the profile raises `weave` a little above Monet's, to 0.04: it shows in the gaps
+and under thin paint.
+
+The ground is not a toned middle value to work up from: it is white or warm white, mostly covered, and left open in
+skips between strokes and at a few unfinished corners. In the Met's image of the reference it shows at the edges of the
+field, in the sky above the hills and in the lower right. Set `canvas.ground` from `grounds` for the period. `varnish`
+1.1 is a rendering choice, not a historical claim: judge it against the reference.
+
+## Palette and mixing
+
+His orders name the tubes. From Arles, April 1888: silver white and zinc white, Veronese green, lemon chrome yellow,
+chrome yellow no. 2 and no. 3, vermilion, geranium lake, ordinary lake, carmine, Prussian blue (letter 593); in
+September 1888 cobalt, ultramarine, emerald green, orange lead and yellow ochre as well (letter 674). He knew what he
+was choosing: "the 3 chromes (the orange, the yellow, the lemon), the Prussian blue, the emerald, the madder lakes, the
+Veronese green, the orange lead, all of that is hardly found in the Dutch palette" (letter 595). Around the reference:
+zinc white, emerald, cobalt, ultramarine, vermilion, Veronese green, chrome I and II and geranium lake (letter 758,
+April 1889); emerald green, cobalt, ultramarine, orange lead and zinc white (letter 776, May 1889); zinc white, emerald
+green, cobalt, carmine, vermilion and crimson lake (letter 800, September 1889). Analysis agrees. The Bedroom pictures
+have emerald green and viridian, red lead, vermilion, two chrome yellows "including a lemon-yellow variety", zinc white,
+cobalt blue, Prussian blue, ultramarine, and cochineal and geranium lakes (Hendriks et al.); *Mountains at Saint-Rémy*
+has lead white, zinc white, iron-containing earths, eosin red lake, chrome yellow, viridian, emerald green, cobalt blue
+and likely Prussian blue (Pozzi et al.). His order names ("Veronese green", "emerald") are trade names; the profile uses
+the analysts' names, emerald green and viridian.
+
+The mixtures are simple and partly made on the canvas. "For the 'very pale lemon green' or 'very bright lemon green'
+pillows and sheet, Van Gogh added zinc white to lighten the chrome yellow, and a little emerald green or cobalt blue to
+provide a greenish tint" (Hendriks et al.). In *Mountains at Saint-Rémy* "Van Gogh applied abundant, pure colors that
+were mixed together on the canvas", and the sky is "cobalt blue, emerald green, and zinc white" (Pozzi et al.). A broken
+tone is a third pigment in small measure, not complements greyed together: "a colour that appears as matt, dirty white
+on the palette, which one obtains by mixing white, green and a little carmine" (letter 827). So, in a program: put the
+period's pigments from `pigments` in the palette and write each colour as one or two of them with white (`{"mix":
+[["cobalt blue", 1], ["zinc white", 3]]}`), named for what it paints ('cypress dark', 'cloud cream'). The engine mixes
+the parts as pigment (Kubelka-Munk), so chrome yellow and Prussian blue make a green. Do the rest on the canvas: `wet`
+mixes a stroke into the paint below while it is open, `alt` streaks a second, unmixed colour through the stroke.
+
+His red lakes have faded. In the Bedroom pictures the walls he called 'violet' or 'lilac' "are now light blue in all
+three Bedroom paintings", a "suspected shift from violet to blue"; in the first Bedroom's red floor geranium lake was
+found, and "The observed colour change is attributed to fading of the highly fugitive geranium lake in particular"
+(Hendriks et al.); in *Mountains at Saint-Rémy* eosin red faded and "caused a shift of bright pinks to pale pink and
+white, of purple and violets to blue, and of mauve to gray" (Pozzi et al.). The measure compares with the reference as
+it is photographed now, so paint the colours it shows; don't restore pinks and violets that are gone, and don't push a
+faded blue towards violet.
+
+## Brushes and marks
+
+He asked for "a few ordinary brushes as soon as possible, of more or less these sizes" and drew three, one broad and two
+narrow (letter 777, about 31 May to 6 June 1889, a few weeks before the reference was begun); in September, six fitch
+brushes of black hair, a fitch being, in the edition's note, "a thin, fine brush" (letter 800). The marks on the
+reference, measured on the Met's image (about 41 px to the cm): contour lines and dark dashes 2-4 mm wide, wheat and
+cypress strokes 4-9 mm, poppy and cornflower dabs 5-10 mm, sky and foreground sweeps 7-12 mm. Dashes run three to five
+times their width; sweeps five to ten times, up to a tenth of the canvas width. `marks` gives these widths as a share of
+the canvas width; multiply by your canvas width. The `brushes` are named bundles for the program's `brushes`:
+
+| brush | for | the paint |
+|---|---|---|
+| line | the drawing: blue at Saint-Rémy, red lake in Paris | a thin round, dilute paint |
+| thin lay-in | the underpainting; the winter washes | thin, wet, a little pickup |
+| white-lead base | a foreground to be built up, before colour (letter 783) | a flat's thick slab, unmixed |
+| impasto sweep | sky arcs and crescents, hill waves | a loaded filbert worked into wet paint, dragging it, streaked |
+| impasto dash | wheat, straight parallel strokes | a loaded flat, a little wet |
+| flame | the cypress | a loaded filbert touch bowed upward |
+| curl | olive bushes, grass | a loaded filbert touch, strongly bowed |
+| contour | dark borders on ridges and edges, dashes in the grass | a round, Prussian blue |
+| impasto dot | poppies, cornflowers, flower heads | the heaviest load, a small round |
+| hatching | winter 1889-90, studio repetitions | a narrow flat, little load |
+
+Lay fields (the wheat, a stretch of grass, the cypress's body) with `fill` or `scatter` along a `flow` whose anchors
+point the way the form runs; the flow is the drawing. Give the long strokes (a crescent in the sky, the wave along a
+hill, a spiral in the foreground) explicit paths: a few placed strokes carry this picture. `bend` bows each piece of a
+sweep, so it is for two-point touches (the flame, the curl); a longer curve gets its shape from its path, with `bend` 0.
+`carry` turns a stroke's colour along its length, as the sky arcs turn from blue to cream. The impasto sweep, dash,
+flame and curl carry a second colour on some bristles (`alt_share`): give the stroke or the generator an `alt` (white in
+a blue, a light green in a dark one), and the stroke is streaked as his are.
+
+The loads are starting points for the engine, not measurements: calibrate them on the reference's lit ridges. Leave
+`tooth` at 0. His skips are gaps between loaded strokes, not a dry brush catching the weave; make them with spacing and
+`density` below 1, and let the ground show.
+
+## Sessions
+
+At Arles a study was often one sitting: "all the essential work was done in a single long session", then "I have to
+retouch everything to adjust the workmanship a little, to harmonize the brushstrokes" (letter 635). He drew first and
+filled after: "While always working directly on the spot, I try to capture the essence in the drawing — then I fill the
+spaces demarcated by the outlines (expressed or not) but felt in every case, likewise with simplified tints" (letter
+596); the first Bedroom is "In flat tints, but coarsely brushed in full impasto" (letter 706).
+
+The summer of 1889 is the reference's. He wrote on 25 June of "12 no. 30 canvases on the stocks", the reference among
+them (letter 783 and its note 2), and of two cypress studies: "I've worked their foregrounds with thick impastos of
+white lead which gives firmness to the ground. I believe that Monticellis were very often prepared in this way. One then
+places other colours on top." *Mountains at Saint-Rémy*, painted in July, shows the order of work: "an underdrawing in
+dilute blue paint, applied with a brush"; "This rough sketch was subsequently filled in with thicker and more deliberate
+strokes"; "Working over a thin underpainting"; "The underlying colors suggest a later reworking of the composition after
+the paint had partially dried"; "The sky was painted before inscribing the outlines of the mountains. Wide borders of
+dark blue demarcate the mountain ridges"; and "dots of impasto, applied over dry paint, form a charming cluster of
+sunflowers, hollyhocks, and gladioli" (Pozzi et al.). The reference is the study from nature; the National Gallery's
+version is its studio repetition: "there will be almost the same ones twice, the study and the final painting" (letter
+800, whose note gives the order: F 717, the reference, then F 615).
+
+That winter the handling changed: "You'll see that there are no more impastos in the large studies. I prepare the thing
+with sorts of washes with spirits, and then proceed with touches or hatchings of colour with spaces between them. This
+imparts atmosphere and uses less paint" (letter 824); "I think it likely that I'll do hardly any more things in impasto"
+(letter 829). The Bedroom copies of September 1889 show the repetitions' "more structured, hatched application of
+narrower brushstrokes", "as opposed to the improvised character of a live study" (Hendriks et al.). "In both the Paris
+and Chicago versions of the Bedroom, hatched shading was added as a last touch to the floor" (Hendriks et al.).
+
+In a program, a pass with `"dry": true` starts a new session: the paint below has set and new strokes lie over it.
+`passes` gives a pass order for each period, each pass with one job. For the reference, use "Saint-Rémy summer 1889":
+ground, blue drawing, thin underpainting, the body of directional strokes wet into wet, a reworking on set paint, then
+the contours and the dots.
+
+## Judging it
+
+Judge at `--view-deg 20` on the three components, never the total. Value: do the masses hold when you squint (the dark
+cypresses against the pale sky, the light field under the dark bushes)? Colour: does it mix, from 2.6 m, into his
+colour, and is each area's colour broken into as many hues as his? Handling: does each area run the way his strokes run,
+at his size of mark? A smooth or posterised copy of a Van Gogh can match colour and value and still be no Van Gogh; the
+handling score and your eyes are what catch it. Then look close up: the strokes should stand up, streaked, with ground
+between them in places, and every direction should belong to the form it describes.
+
+## What to leave undone
+
+Uncovered spots of canvas, and "corners here and there left inevitably unfinished" (letter 596). No smoothing of a
+stroke once laid, no blending between strokes, no stippling ("I'm making a great effort to find a way of using the brush
+without stippling or anything else, nothing but a varied brushstroke", letter 668). No black. No outline where he put
+none: the dark contours run along the hill ridges, the cypress edges and a few places in the grass, not round every
+form. No detail below the stroke: a poppy is one dab. No colour the reference has lost.
+
+## Where the engine falls short
+
+- **Relief.** His impasto stands in crests pushed up at the edges and ends of a stroke, ploughed by the bristles; the
+  Met's detail photographs of the reference show it. The engine has one way to make paint stand up, `load`, lit by the
+  canvas's `body`. The profile sets heavy loads and `body` 1; whether the ridges read like his is for a close look
+  against those photographs, because the measure sees only their light, not their height.
+- **Curved strokes.** `scatter` lays two-point touches, each bowed by one `bend`; `fill` lays straight sweeps along an
+  angle or a `flow`, with at most a `wobble` in the middle. His spirals, S-curves and long crescents are neither. The
+  profile lays the fields along a `flow` and gives the long curves explicit paths, which costs placed strokes where he
+  spent one gesture.
+- **Paint mixed in the stroke.** A loaded brush of his drags two or three colours through each other. The engine has
+  `wet` (mixing as pigment into open paint below), `pickup` (dragging it along), `alt` (one unmixed second colour on
+  some bristles) and `carry` (the colour turning along the stroke). A third streak needs a second stroke.
+- **Half-dry paint.** He reworked "after the paint had partially dried". The engine knows paint as open or set; the
+  profile treats the reworking as set (`"dry": true`).
+- **Faded colour.** The engine paints a colour as it is mixed; the reference shows his lakes faded. The profile paints
+  the faded state, because that is what is measured.
+
+## Sources
+
+Listed in `van-gogh.json` (`sources`), each with its URL. Exact quotations above are from those documents: the letters
+in the edition's English translation; Hendriks, Jansen, Salvant et al., "A comparative study of Vincent van Gogh's
+Bedroom series"; Pozzi, Basso, Centeno et al., "Altered identity: fleeting colors and obscured surfaces in Van Gogh's
+Landscapes in Paris, Arles, and Saint-Rémy" (Heritage Science, 2021). Mark sizes were measured on the Met's image of the
+reference.
