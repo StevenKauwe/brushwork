@@ -4,6 +4,9 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: generators take a `field` (around, radial, or along or across the region's outline) and
+  `follow` (strokes curve along it); `fill` takes `width_jitter` and `edge: "lost"` (strokes thin out across a
+  feathered outline instead of being cut). Existing programs expand byte for byte as before.
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as

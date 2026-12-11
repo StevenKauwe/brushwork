@@ -228,6 +228,351 @@ fn fill_follows_fixed_angles_and_axial_flow() {
     assert!(strokes(&p).iter().all(|s| angle(s).abs() >= 84.99));
 }
 
+fn rectangle(item: Value, w: u32, h: u32) -> Value {
+    let mut p = program(json!([item]));
+    p["canvas"]["width"] = json!(w);
+    p["canvas"]["height"] = json!(h);
+    p["regions"]["area"]["points"] = json!([[0, 0], [w, 0], [w, h], [0, h]]);
+    p
+}
+
+fn form_fill(field: Value, w: u32, h: u32) -> Value {
+    rectangle(
+        json!({"fill":{"seed":5,"tool":"flat","region":"area","color":"#c9b458",
+        "field":field,"follow":true,"width":12,"length":120,"length_jitter":0}}),
+        w,
+        h,
+    )
+}
+
+fn center(s: &Brushstroke) -> [f32; 2] {
+    s.path[s.path.len() / 2]
+}
+
+fn from_field_center([x, y]: [f32; 2]) -> [f64; 2] {
+    [f64::from(x) - 300., f64::from(y) - 300.]
+}
+
+#[test]
+fn a_followed_stroke_stays_on_its_circle() {
+    let mut p = form_fill(json!({"around":[300,300]}), 600, 600);
+    let radius = |p| {
+        let [x, y] = from_field_center(p);
+        x.hypot(y)
+    };
+    for follow in [true, false] {
+        p["passes"][0]["items"][0]["fill"]["follow"] = json!(follow);
+        let (mut count, mut max_px, mut max_fraction) = (0, 0_f64, 0_f64);
+        for s in strokes(&p) {
+            let r = radius(center(&s));
+            if r < 100. {
+                continue;
+            }
+            assert_eq!(s.path.len(), if follow { 9 } else { 3 });
+            count += 1;
+            for point in s.path {
+                let deviation = (radius(point) - r).abs();
+                max_px = max_px.max(deviation);
+                max_fraction = max_fraction.max(deviation / r);
+            }
+        }
+        eprintln!("circle follow={follow}, {count} sweeps, max {max_px:.6} px, max {:.6}%", 100. * max_fraction);
+        assert!(count > 100);
+        if follow {
+            assert!(max_fraction < 0.02);
+        } else {
+            assert!(max_fraction > 0.05);
+        }
+    }
+}
+
+#[test]
+fn radial_strokes_point_at_their_centre() {
+    // The centre is below the rectangle, so a backward trace cannot pass through it.
+    let p = form_fill(json!({"radial":[300,300]}), 600, 200);
+    let sweeps = strokes(&p);
+    assert!(sweeps.len() > 50);
+    let mut max_angle = 0_f64;
+    for s in sweeps {
+        let [cx, cy] = from_field_center(center(&s));
+        assert_eq!(s.path.len(), 9);
+        for point in s.path {
+            let [x, y] = from_field_center(point);
+            let angle = (cx * y - cy * x).atan2(cx * x + cy * y).to_degrees().abs();
+            max_angle = max_angle.max(angle);
+        }
+    }
+    eprintln!("radial max bearing deviation {max_angle:.6} degrees");
+    assert!(max_angle < 1.);
+}
+
+#[test]
+fn centred_fields_give_angle_zero_at_the_centre() {
+    let mut p = program(json!([{"scatter":{"seed":5,"tool":"flat","region":"area","color":"#c9b458","spacing":1,"size":[1,1],"follow":true}}]));
+    // In scatter cell (0,0) with unit spacing both centre coordinates are exact 24-bit samples.
+    p["regions"]["area"]["points"] = json!([[0, 0], [1, 0], [1, 1], [0, 1]]);
+    let cell = center(&strokes(&p)[0]);
+    for source in ["around", "radial"] {
+        let scatter = &mut p["passes"][0]["items"][0]["scatter"];
+        scatter["field"] = json!({source:cell, "squash":0.5});
+        scatter["follow"] = json!(false);
+        let sweeps = strokes(&p);
+        let [s] = sweeps.as_slice() else { panic!("expected one cell") };
+        let [a, b] = s.path.as_slice() else { panic!("expected two endpoints") };
+        assert_eq!([a[1], b[1]], [cell[1]; 2]);
+        assert!(a[0] < cell[0] && cell[0] < b[0]);
+    }
+}
+
+#[test]
+fn squash_makes_ellipses() {
+    let p = form_fill(json!({"around":[300,300],"squash":0.5}), 180, 600);
+    let ellipse = |p| {
+        let [x, y] = from_field_center(p);
+        x * x + (y / 0.5).powi(2)
+    };
+    let sweeps = strokes(&p);
+    assert!(sweeps.len() > 50);
+    let mut max_fraction = 0_f64;
+    for s in sweeps {
+        let r2 = ellipse(center(&s));
+        assert_eq!(s.path.len(), 9);
+        for point in s.path {
+            max_fraction = max_fraction.max((ellipse(point) - r2).abs() / r2);
+        }
+    }
+    eprintln!("ellipse max squared-radius deviation {:.6}%", 100. * max_fraction);
+    assert!(max_fraction < 0.03);
+}
+
+#[test]
+fn outline_along_follows_the_edges() {
+    let mut p = rectangle(
+        json!({"fill":{"seed":5,"tool":"flat","region":"area","color":"#c9b458",
+        "width":10,"spacing":12,"field":{"outline":"along"}}}),
+        400,
+        200,
+    );
+    let along = strokes(&p);
+    p["passes"][0]["items"][0]["fill"]["field"]["outline"] = json!("across");
+    let across = strokes(&p);
+    assert_eq!(along.len(), across.len());
+    let axis = |s: &Brushstroke| {
+        let [a, _, b] = s.path.as_slice() else { panic!("expected three points") };
+        (b[1] - a[1]).atan2(b[0] - a[0])
+    };
+    let (mut horizontal, mut vertical) = (0, 0);
+    let (mut edge_error, mut perpendicular_error) = (0_f32, 0_f32);
+    for (a, b) in along.iter().zip(&across) {
+        let [x, y] = center(a);
+        assert_eq!(center(b), [x, y]);
+        let angle = axis(a);
+        perpendicular_error = perpendicular_error.max((axis(b) - angle).cos().abs().asin().to_degrees());
+        if y.min(200. - y) <= 15. {
+            horizontal += 1;
+            edge_error = edge_error.max(angle.sin().abs().asin().to_degrees());
+        }
+        if x.min(400. - x) <= 15. && y.min(200. - y) > 40. {
+            vertical += 1;
+            edge_error = edge_error.max(angle.cos().abs().asin().to_degrees());
+        }
+    }
+    eprintln!(
+        "outline {horizontal} horizontal, {vertical} vertical, max edge error {edge_error:.6} degrees, perpendicular error {perpendicular_error:.6} degrees"
+    );
+    assert!(horizontal > 0 && vertical > 0);
+    assert!(edge_error < 5. && perpendicular_error < 0.001);
+}
+
+#[test]
+fn a_lost_edge_thins_out() {
+    let mut p = rectangle(json!({"fill":{"seed":5,"tool":"flat","region":"area","color":"#c9b458","width":10}}), 400, 400);
+    p["regions"]["area"]["feather"] = json!(40);
+    let coverage = |s: &Brushstroke| {
+        let [x, y] = center(s);
+        let dx = (-x).max(x - 400.);
+        let dy = (-y).max(y - 400.);
+        let signed = -dx.max(0.).hypot(dy.max(0.)) - dx.max(dy).min(0.);
+        let t = (0.5 + signed / 80.).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    };
+    let fill = "/passes/0/items/0/fill";
+    let kept = strokes(&p);
+    assert!(kept.iter().all(|s| s.clip.is_some() && coverage(s) >= 0.5));
+    p.pointer_mut(fill).unwrap()["edge"] = json!("lost");
+    let lost = strokes(&p);
+    assert!(lost.iter().all(|s| s.clip.is_none() && coverage(s) > 0.));
+    assert!(lost.iter().any(|s| coverage(s) > 0.02 && coverage(s) < 0.5));
+    p.pointer_mut(fill).unwrap()["clip"] = json!(true);
+    let clipped = strokes(&p);
+    assert_eq!(clipped.len(), lost.len());
+    for (mut s, expected) in clipped.into_iter().zip(&lost) {
+        assert!(s.clip.take().is_some());
+        assert_eq!(&s, expected);
+    }
+
+    // The larger solid square supplies every candidate in the original feather band.
+    p["regions"]["area"] = json!({"points":[[-50,-50],[450,-50],[450,450],[-50,450]]});
+    let bins = |sweeps: &[Brushstroke]| {
+        let mut counts = [0; 4];
+        for c in sweeps.iter().map(coverage).filter(|&c| c > 0. && c < 1.) {
+            counts[(4. * c) as usize] += 1;
+        }
+        counts
+    };
+    let candidates = bins(&strokes(&p));
+    let accepted = bins(&lost);
+    let fractions: [f64; 4] = std::array::from_fn(|i| {
+        assert!(candidates[i] > 0 && accepted[i] <= candidates[i]);
+        f64::from(accepted[i]) / f64::from(candidates[i])
+    });
+    eprintln!("lost edge by coverage quartile, accepted {accepted:?} of {candidates:?}, fractions {fractions:.4?}");
+    assert!(fractions.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[test]
+fn width_jitter_varies_widths() {
+    let mut p = rectangle(json!({"fill":{"seed":5,"tool":"flat","region":"area","color":"#c9b458","width":10,"width_jitter":0}}), 400, 400);
+    let nominal = strokes(&p);
+    p["passes"][0]["items"][0]["fill"]["width_jitter"] = json!(0.3);
+    let varied = strokes(&p);
+    assert_eq!(nominal.len(), varied.len());
+    let mut widths = Vec::new();
+    for (a, b) in nominal.iter().zip(varied) {
+        assert_eq!(a.width, StrokeWidth::Even(10.));
+        assert_eq!((a.seed, &a.path), (b.seed, &b.path));
+        let StrokeWidth::Even(w) = b.width else { panic!("expected an even width") };
+        assert!((7.0..=13.0).contains(&w));
+        widths.push(w);
+    }
+    widths.sort_by(f32::total_cmp);
+    widths.dedup();
+    eprintln!("{} distinct widths, {:.6} to {:.6} px", widths.len(), widths[0], widths.last().unwrap());
+    assert!(widths.len() >= 10);
+}
+
+#[test]
+fn followed_wobble_uses_the_local_normal_on_both_halves() {
+    let mut p = form_fill(json!({"around":[300,300]}), 600, 600);
+    let trace = strokes(&p);
+    p["passes"][0]["items"][0]["fill"]["wobble"] = json!(8);
+    let wobbled = strokes(&p);
+    p["passes"][0]["items"][0]["fill"]["follow"] = json!(false);
+    let straight = strokes(&p);
+    let mut largest_wobble = 0_f64;
+    for ((s, w), line) in trace.iter().zip(wobbled).zip(straight) {
+        let [x, y] = from_field_center(center(s));
+        let r = x.hypot(y);
+        if r < 100. {
+            continue;
+        }
+        assert_eq!(center(&w), center(&line));
+        let [wx, wy] = from_field_center(center(&w));
+        let amplitude = -((wx - x) * x + (wy - y) * y) / r;
+        largest_wobble = largest_wobble.max(amplitude.abs());
+        let last = s.path.len() - 1;
+        assert_eq!([s.path[0], s.path[last]], [w.path[0], w.path[last]]);
+        for i in 1..last {
+            let [x, y] = from_field_center(s.path[i]);
+            let angle = std::f64::consts::PI * i as f64 / last as f64;
+            let offset = amplitude * angle.sin() / x.hypot(y);
+            let [wx, wy] = from_field_center(w.path[i]);
+            assert!((wx - (x - offset * x)).hypot(wy - (y - offset * y)) < 0.0002);
+        }
+    }
+    assert!(largest_wobble > 7.);
+}
+
+#[test]
+fn followed_scatter_uses_its_sampled_width_length_and_jitter() {
+    let mut item = scatter();
+    let s = &mut item["scatter"];
+    s["angle"] = json!(35);
+    s["angle_jitter"] = json!(25);
+    s["aspect"] = json!([0.5, 12]);
+    let mut p = program(json!([item]));
+    let straight = strokes(&p);
+    p["passes"][0]["items"][0]["scatter"]["follow"] = json!(true);
+    let mut sizes = [false; 4];
+    for (s, traced) in straight.iter().zip(strokes(&p)) {
+        assert_eq!((s.seed, &s.width), (traced.seed, &traced.width));
+        let StrokeWidth::Even(w) = s.width else { panic!("expected an even width") };
+        let [a, b] = s.path.as_slice() else { panic!("expected a straight touch") };
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let n = ((dx.hypot(dy) * 0.5 / w).ceil() as usize).clamp(1, 4);
+        sizes[n - 1] = true;
+        assert_eq!(traced.path.len(), 2 * n + 1);
+        for (i, [x, y]) in traced.path.iter().enumerate() {
+            let t = i as f32 / (2 * n) as f32;
+            assert!((x - (a[0] + t * dx)).hypot(y - (a[1] + t * dy)) < 0.0001);
+        }
+    }
+    assert_eq!(sizes, [true; 4]);
+}
+
+#[test]
+fn a_followed_flow_keeps_its_heading_across_the_angle_wrap() {
+    let p = program(json!([{"scatter":{"seed":5,"tool":"round","region":"area","color":"#c9b458","spacing":16,
+        "size":[8,8],"aspect":[10,10],"flow":[[48,0,85],[48,64,95]],"follow":true}}]));
+    let mut crossings = 0;
+    for s in strokes(&p) {
+        assert_eq!(s.path.len(), 9);
+        let sign = (s.path[1][1] - s.path[0][1]).signum();
+        // The doubled-angle mean wraps from +90 to -90 degrees at y = 32.
+        if (s.path[0][1] - 32.) * (s.path[8][1] - 32.) < 0. {
+            crossings += 1;
+            assert!(s.path.windows(2).all(|pair| sign * (pair[1][1] - pair[0][1]) > 9.9));
+        }
+    }
+    assert!(crossings > 0);
+}
+
+#[test]
+fn a_tight_turn_keeps_consecutive_midpoint_steps_aligned() {
+    let mut p = form_fill(json!({"around":[300,300],"squash":0.1}), 600, 600);
+    p["passes"][0]["items"][0]["fill"]["spacing"] = json!(6);
+    for s in strokes(&p) {
+        let n = s.path.len() / 2;
+        for half in [&s.path[..=n], &s.path[n..]] {
+            for triple in half.windows(3) {
+                let (a, b, c) = (triple[0], triple[1], triple[2]);
+                let dot = (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]);
+                assert!(dot >= -0.001, "reversed step in {:?}", triple);
+            }
+        }
+    }
+}
+
+#[test]
+fn field_options_round_trip_and_skip_defaults() {
+    let mut p = program(json!([fill(), scatter()]));
+    let default = read(&p);
+    let fill = &mut p["passes"][0]["items"][0]["fill"];
+    fill["edge"] = json!("kept");
+    fill["width_jitter"] = json!(0);
+    fill["follow"] = json!(false);
+    assert_eq!(read(&p), default);
+    let saved = serde_json::to_value(&default).unwrap();
+    for key in ["field", "follow", "edge", "width_jitter"] {
+        assert!(saved["passes"][0]["items"][0]["fill"].get(key).is_none());
+    }
+    let fill = &mut p["passes"][0]["items"][0]["fill"];
+    fill["field"] = json!({"around":[2,3],"squash":1});
+    fill["follow"] = json!(true);
+    fill["edge"] = json!("lost");
+    fill["width_jitter"] = json!(0.5);
+    p["passes"][0]["items"][1]["scatter"]["follow"] = json!(true);
+    for field in [json!({"radial":[3,4],"squash":0.6}), json!({"outline":"along"}), json!({"outline":"across"})] {
+        p["passes"][0]["items"][1]["scatter"]["field"] = field;
+        let source = read(&p);
+        let saved = serde_json::to_value(&source).unwrap();
+        assert_eq!(saved["passes"][0]["items"][0]["fill"]["field"], json!({"around":[2.,3.]}));
+        assert_eq!(read(&saved), source);
+        let expanded = serde_json::to_value(source.expanded_program()).unwrap();
+        assert_eq!(read(&expanded).expand().unwrap(), source.expand().unwrap());
+    }
+}
+
 #[test]
 fn mixtures_match_spectral_pigments_and_one_part_preserves_the_input() {
     let mut p = program(json!([stroke(), stroke()]));
