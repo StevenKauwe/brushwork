@@ -107,7 +107,9 @@ scattered ones cannot.
 - Judge softness at 1:1 by eye. The handling score can rise as passages blur, and his touches stay distinct with soft
   sides, not mush.
 - There is no "this region minus that one": lay a field's touches before the things that stand on it, or shape the
-  field's region round them (a polygon can wind round a hole through a slit).
+  field's region round them (a polygon can wind round a hole through a slit). Crop each hole to the outer ring:
+  regions are even-odd, so the part of a hole outside the outer ring is filled, not cut, and its touches hide under
+  whatever is laid later.
 - A `fill` lays its rows on a straight lattice at its flow's average angle, and axis-aligned under a `field`. On a
   strongly curving flow (round a head) its rows can leave bare stripes even with `follow`: overlap two fills with
   different seeds, or split the area into patches of one angle each.
