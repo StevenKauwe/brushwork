@@ -71,8 +71,9 @@ pub struct Style {
     /// media paint on their paper whatever this says.)
     pub ground: Option<Col>,
     /// Scales the brushes a frame's forms are painted with ([`Dynamics::stroke_scale`]). The default, 1, keeps the
-    /// painter's own size. Below 1 the strokes are finer. Above 1 they are broader and looser. The engine clamps
-    /// the scale to 0.25–3. The canvas page's range is 0.7–1.4.
+    /// painter's own size. Below 1 the strokes are finer. Above 1 they are broader and looser. A frame's forms
+    /// clamp the scale to 0.25–3; the photo painter's finishing passes ([`paint_photo_image`]) clamp
+    /// [`Dynamics::stroke_scale`] to 0.25–2. The canvas page's range is 0.7–1.4.
     pub stroke_scale: f32,
 }
 impl Style {
