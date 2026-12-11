@@ -204,6 +204,18 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let b = g(0, 1) + (g(1, 1) - g(0, 1)) * sx;
     a + (b - a) * sy
 }
+
+/// How high the canvas's grain stands at a canvas position (0 to 1), as a dry brush meets it: fine linen seen from
+/// a step back, irregular at every scale (fine tooth, coarser slubs, rougher and smoother patches), with no lattice
+/// for the flecks to line up on. Deterministic from the position alone.
+fn grain(x: f32, y: f32) -> f32 {
+    let fine = noise(x / 1.4, y / 1.4, 0x7A11);
+    let mid = noise(x / 3.3, y / 3.3, 0x3EF7);
+    let patch = noise(x / 23.0, y / 23.0, 0x51B5);
+    let g = (0.55 * fine + 0.45 * mid - 0.5) * (0.7 + 0.6 * patch);
+    (0.5 + 1.8 * g).clamp(0.0, 1.0)
+}
+
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -344,7 +356,7 @@ pub struct Stroke {
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
-    /// everything; above 0 it lays paint only where the surface (the paint already there plus the canvas's threads)
+    /// everything; above 0 it lays paint only where the surface (the paint already there plus the canvas's grain)
     /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
     /// below shows through in broken flecks.
     pub tooth: f32,
@@ -938,7 +950,7 @@ impl Painting {
                 let i = y as usize * width + x as usize;
                 if s.tooth > 0.0 {
                     let (xf, yf) = ((x as usize + self.origin[0]) as f32, (y as usize + self.origin[1]) as f32);
-                    let g = 0.5 + 0.5 * (xf * 1.55).sin() * (yf * 1.55).sin();
+                    let g = grain(xf, yf);
                     let surface = self.thick[i] + THREADS * (self.weave / WEAVE) * g;
                     let jitter = 0.12 * (noise(u / (3.0 * z), b as f32 * 1.7, id ^ 0x5A5A) - 0.5);
                     a *= smooth(s.tooth - 0.12, s.tooth + 0.12, surface + jitter);
@@ -2698,7 +2710,7 @@ pub struct Sweep<'a> {
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
-    /// everything; above 0 it lays paint only where the surface (the paint already there plus the canvas's threads)
+    /// everything; above 0 it lays paint only where the surface (the paint already there plus the canvas's grain)
     /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
     /// below shows through in broken flecks.
     pub tooth: f32,
@@ -6506,7 +6518,7 @@ mod tests {
             for y in 32..60 {
                 for x in 56..200 {
                     let (xf, yf) = ((x + origin[0]) as f32, (y + origin[1]) as f32);
-                    let g = 0.5 + 0.5 * (xf * 1.55).sin() * (yf * 1.55).sin();
+                    let g = grain(xf, yf);
                     samples.push((g, cv[y * w + x]));
                 }
             }
@@ -6526,6 +6538,75 @@ mod tests {
         let (high, _) = measure(WEAVE, 0.18);
         assert!(woven > 0.75 && smooth.abs() < 0.05, "coverage correlation with threads {woven}, without {smooth}");
         assert!(high < low, "mean coverage at low tooth {low}, high tooth {high}");
+    }
+
+    #[test]
+    fn a_dry_brush_breaks_raggedly_not_on_a_lattice() {
+        let _style = styled(Style::DEFAULT);
+        let mut p = Painting::with_size(256, 120, CREAM);
+        let path = [[4.0, 60.0], [252.0, 60.0]];
+        let coat = Sweep { load: 0.3, ..Sweep::new(Tool::Flat, Width::Even(44.0), [0.24, 0.32, 0.56], 17) };
+        for s in sweep_path(&path, &coat) {
+            p.stroke(&s, None);
+        }
+        p.keep_coverage();
+        let drag = Sweep { tooth: 0.3, load: 0.35, ..Sweep::new(Tool::Flat, Width::Even(44.0), [0.92, 0.76, 0.44], 11) };
+        for s in sweep_path(&path, &drag) {
+            p.stroke(&s, None);
+        }
+
+        let cv = p.coverage().unwrap();
+        let (width, height) = (140, 24);
+        let at = |x: usize, y: usize| f64::from(cv[(48 + y) * 256 + 58 + x]);
+        let mean = (0..height).flat_map(|y| (0..width).map(move |x| at(x, y))).sum::<f64>() / (width * height) as f64;
+        // Center the coverage on the box mean and normalize using only pairs inside the box.
+        let lags = [(4, 0), (0, 4), (8, 0)];
+        let correlations = lags.map(|(dx, dy)| {
+            let (mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0);
+            for y in 0..height - dy {
+                for x in 0..width - dx {
+                    let (a, b) = (at(x, y) - mean, at(x + dx, y + dy) - mean);
+                    aa += a * a;
+                    bb += b * b;
+                    ab += a * b;
+                }
+            }
+            ab / (aa * bb).sqrt()
+        });
+        // Measured with the sine grid in the tooth block, at (4, 0), (0, 4) and (8, 0) pixels.
+        const SINE_GRID: [f64; 3] = [0.885_029_144, 0.805_648_988, 0.865_877_137];
+        assert!(mean > 0.15 && mean < 0.85, "mean drag coverage {mean}");
+        for ((lag, actual), sine) in lags.into_iter().zip(correlations).zip(SINE_GRID) {
+            assert!(
+                actual <= 0.5 * sine,
+                "lag {lag:?} autocorrelation {actual:.9} exceeds half the sine-grid value {sine:.9} (all lags {correlations:.9?}, mean coverage {mean:.9})"
+            );
+        }
+    }
+
+    #[test]
+    fn grain_is_the_same_through_a_window() {
+        let _style = styled(Style::DEFAULT);
+        let drag = Sweep { tooth: 0.09, load: 0.35, ..Sweep::new(Tool::Flat, Width::Even(44.0), [0.56, 0.36, 0.24], 11) };
+        let paint = |[w, h]: [usize; 2], origin: [usize; 2]| {
+            let mut p = Painting::with_size(w, h, CREAM).with_origin(origin);
+            p.keep_coverage();
+            let [ox, oy] = origin.map(|v| v as f32);
+            let path = [[24.0 - ox, 80.0 - oy], [256.0 - ox, 80.0 - oy]];
+            for s in sweep_path(&path, &drag) {
+                p.stroke(&s, None);
+            }
+            p
+        };
+        let origin = [40, 30];
+        let window = paint([200, 100], origin);
+        let whole = paint([300, 200], [0, 0]);
+        let (local, full) = (window.coverage().unwrap(), whole.coverage().unwrap());
+        for y in 0..100 {
+            for x in 0..200 {
+                assert_eq!(local[y * 200 + x], full[(y + origin[1]) * 300 + x + origin[0]], "coverage differs at window pixel ({x}, {y})");
+            }
+        }
     }
 
     fn blue_band_and_yellow_stroke() -> (Painting, Stroke) {
