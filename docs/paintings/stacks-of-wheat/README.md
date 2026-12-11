@@ -27,7 +27,9 @@ Scores against `reference.jpg` at the profile's 15°:
 
 | colour | value | handling | overall |
 |---|---|---|---|
-| .584 | .849 | .816 | .745 |
+| .584 | .850 | .812 | .744 |
+
+Handling fell from .816 to .812 with the lift-off melt (U14): impression counts the comb of hard bristle-end steps the melt removed as mark texture (ledger paintings-B14).
 
 `impression sample` puts the whole canvas at ΔE 0.6 from the reference's mean.
 

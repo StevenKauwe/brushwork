@@ -197,8 +197,22 @@ const STEADY_PICKUP: f32 = 0.18;
 const BODY: f32 = 0.4;
 /// How many of a brush's bristles carry its second colour unless a stroke says otherwise.
 pub const ALT_SHARE: f32 = 0.22;
-/// How far, in brush widths, a fully wet touch's sides feather out into fully open paint.
+/// How far a fully wet touch's sides feather into fully open paint, in brush widths. Each bristle's lift fade
+/// widens by `END_MELT` times this distance, mostly forward.
 pub const MELT: f32 = 0.35;
+/// Widening of a bristle's lift fade in multiples of the local side melt, from the pre-registered U14f/U14g grid.
+const END_MELT: f32 = 3.0;
+/// Share of that widening before the original lift point, from the pre-registered U14f/U14g grid.
+const END_LEAD: f32 = 0.15;
+/// Greatest widening as a fraction of the whole stroke length, from the pre-registered U14f/U14g grid of short dabs.
+const END_CAP: f32 = 0.33;
+/// Expected coverage after dry-brush skip. Entry `i` averages `1 - smooth(0.45, 0.8, (i / 20) * (0.35 + 0.65 * n))`
+/// over 4,194,304 unit-zoom noise samples, summed in f64. For each integer `u in -128..128`, `b in -8..56` and
+/// `id in 0..256`, `n = noise(u / 5 + 37 * hf(id ^ 0xAA, b), b * 3.7, id ^ 9)`.
+const MEAN_SKIP_COVERAGE: [f32; 21] = [
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.99949, 0.9936272, 0.9748216, 0.9378436, 0.8813597, 0.8076911, 0.7221018, 0.6317952, 0.5433064,
+    0.4606765, 0.385991,
+];
 /// How much extra pigment a wash leaves along its edge (see `Mask::composite`).
 const EDGE_DEPOSIT: f64 = 2.5;
 
@@ -375,8 +389,8 @@ pub struct Stroke {
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
     /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
     /// the sweep, so its joints do not show. Needs `keep_wet`.
-    /// Into open paint the touch's sides also melt: they feather outward by up to `MELT` brush widths at `wet` 1,
-    /// mixing more with the paint there toward the edge.
+    /// In open paint the sides feather outward by up to `MELT` brush widths at `wet` 1, mixing more with the
+    /// paint there toward the edge. Each bristle's lift fade widens by `END_MELT` times the side melt, mostly forward.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -771,12 +785,18 @@ impl Painting {
         // SPEED (no effect on the picture): everything below that is the same for every pixel of the stroke, or
         // for every pixel of one bristle, is worked out once; and each row is only visited across the span where
         // the footprint can be. The footprint is never wider than half_max either side of its (bent) centre line
-        // (taper <= 1, the ragged-side noise < 1), and never longer than len, so a pixel outside those bounds would
-        // fail the exact tests below anyway; the bounds carry a pixel of margin so rounding can't cut a pixel off.
+        // (taper <= 1, the ragged-side noise < 1). Open paint adds up to melt at the sides and the forward
+        // share of the extra lift fade at the end. The bounds include a margin for rounding.
         let melt = if s.wet > 0.0 && self.open.is_some() { s.wet * MELT * s.width } else { 0.0 };
         let mut half_max = s.width * 0.53 * (1.0 + 1e-4) + 1e-3;
+        let along_start = s.len / 2.0 + 1.0;
+        let mut along_end = along_start;
         if melt > 0.0 {
             half_max += melt;
+            // Only the last piece can paint past its end. The landing end never moves.
+            if s.span.1 >= 1.0 {
+                along_end += (1.0 - END_LEAD) * (END_MELT * melt).min(END_CAP * whole_len);
+            }
         }
         let (slant_k, slant_c) = ((hf(id, 991) - 0.5) * 1.7, (hf(id, 992) - 0.5) * 0.25);
         let ridge_k = if self.fast_photo { STYLE[Band::Mid as usize].ridge } else { recipe().ridge };
@@ -787,18 +807,18 @@ impl Painting {
         let bristle =
             |b: i32| -> [f32; 5] { [hf(id, b as u32), hf(id ^ 0x55, b as u32), hf(id ^ 0xAA, b as u32), hf(id ^ 0x3C, b as u32), hf(id ^ 0x77, b as u32)] };
         let nbi = nb.ceil() as i32 + 2;
-        let along_max = s.len / 2.0 + 1.0;
-        let side_max = half_max + s.bend.abs() * along_max * along_max / s.len + 1.0;
-        // the x range (in pixels) where |a * dx + c| <= m, for dx = x + 0.5 - cx
-        let span = |a: f32, c: f32, m: f32| -> Option<(i32, i32)> {
+        let side_max = half_max + s.bend.abs() * along_end * along_end / s.len + 1.0;
+        // the x range (in pixels) where min <= a * dx + c <= max, for dx = x + 0.5 - cx
+        let span = |a: f32, c: f32, min: f32, max: f32| -> Option<(i32, i32)> {
             if a.abs() < 1e-6 {
-                return if c.abs() <= m { Some((x0, x1)) } else { None };
+                return if (min..=max).contains(&c) { Some((x0, x1)) } else { None };
             }
-            let (p, q) = ((-m - c) / a, (m - c) / a);
+            let (p, q) = ((min - c) / a, (max - c) / a);
             let (lo, hi) = (p.min(q) + s.c[0] - 0.5, p.max(q) + s.c[0] - 0.5);
             Some(((lo.floor() as i32 - 1).max(x0), (hi.ceil() as i32 + 1).min(x1)))
         };
         if let Some(rec) = self.rec.as_mut() {
+            // The lift-off melt (U14) is CPU-only and must be mirrored in strokes.wgsl when the GPU learns wet.
             if s.wet != 0.0 || s.tooth != 0.0 || s.alt_share != ALT_SHARE {
                 rec.refused.get_or_insert_with(|| "a stroke uses wet, tooth or alt_share, which the GPU does not lay yet: paint this canvas on the CPU".into());
                 return;
@@ -812,7 +832,7 @@ impl Painting {
                 let (ra, rb) = ((ty * gpu::TILE).max(y0 as usize) as i32, ((ty + 1) * gpu::TILE - 1).min(y1 as usize) as i32);
                 let strip = |a: f32, c_of: &dyn Fn(f32) -> f32, m: f32| -> Option<(i32, i32)> {
                     let (da, db) = (ra as f32 + 0.5 - s.c[1], rb as f32 + 0.5 - s.c[1]);
-                    match (span(a, c_of(da), m), span(a, c_of(db), m)) {
+                    match (span(a, c_of(da), -m, m), span(a, c_of(db), -m, m)) {
                         (Some(p), Some(q)) => Some((p.0.min(q.0), p.1.max(q.1))),
                         (Some(p), None) | (None, Some(p)) => Some(p),
                         (None, None) => {
@@ -822,7 +842,7 @@ impl Painting {
                         }
                     }
                 };
-                let u_r = strip(cs, &|dy| dy * sn, along_max);
+                let u_r = strip(cs, &|dy| dy * sn, along_start);
                 let v_r = strip(-sn, &|dy| dy * cs, side_max);
                 if let (Some(u), Some(v)) = (u_r, v_r) {
                     let (lo, hi) = (u.0.max(v.0), u.1.min(v.1));
@@ -893,24 +913,38 @@ impl Painting {
             return;
         }
         let bristles: Vec<[f32; 5]> = (-1..=nbi).map(bristle).collect();
+        let melt_cap = END_CAP * whole_len / END_MELT;
+        let forward = if s.span.1 >= 1.0 { (1.0 - END_LEAD) * END_MELT } else { 0.0 };
         let mut wet_paint = self.open.as_mut().zip(self.opened_by.as_mut()).zip(self.before_sweep.as_mut());
         for y in y0..=y1 {
             let dy = y as f32 + 0.5 - s.c[1];
-            let Some((ua, ub)) = span(cs, dy * sn, along_max) else {
+            let Some((ua, ub)) = span(cs, dy * sn, -along_start, along_end) else {
                 continue;
             };
-            let Some((va, vb)) = span(-sn, dy * cs, side_max) else {
+            let Some((va, vb)) = span(-sn, dy * cs, -side_max, side_max) else {
                 continue;
             };
             for x in ua.max(va)..=ub.min(vb) {
                 let dx = x as f32 + 0.5 - s.c[0];
                 let u = dx * cs + dy * sn;
                 let pos = u / s.len + 0.5;
-                if !(0.0..=1.0).contains(&pos) {
-                    continue;
-                }
                 let v = -dx * sn + dy * cs - s.bend * (u * u) / s.len;
                 if v.abs() > half_max {
+                    continue;
+                }
+                let i = y as usize * width + x as usize;
+                let m_px = if melt > 0.0 {
+                    // A later piece melts into the paint from before the sweep's first touch here.
+                    let ((open, opened_by), before_sweep) = wet_paint.as_ref().expect("a wet stroke needs Painting::keep_wet first");
+                    let openness = if sweep_tag == Some(opened_by[i]) { before_sweep[i][3] } else { open[i] };
+                    melt * openness
+                } else {
+                    0.0
+                };
+                let e_px = if m_px > 0.0 { m_px.min(melt_cap) } else { 0.0 };
+                // pos is local to this piece. Only the last piece may paint beyond its end.
+                let pos_max = 1.0 + forward * e_px / s.len;
+                if !(0.0..=pos_max).contains(&pos) {
                     continue;
                 }
                 let m_k = match mask {
@@ -949,10 +983,26 @@ impl Painting {
                 // well in from the middle ones, so its marks never end in a square slab with hard corners)
                 let round = (0.38 + 0.9 * big) * (2.0 * t - 1.0).powi(2) * end_w;
                 let land_at = ((0.06 + 0.38 * r5) * end_w + slant + round).max(0.0) / whole_len;
-                // each bristle runs dry at its own point, and skips over the ground as it does
-                let dry_at = 1.0 - ((0.30 + 0.85 * (1.0 - r1)) * end_w - slant + round).max(0.18 * end_w) / whole_len;
+                let bristle_end = |r: f32| 1.0 - ((0.30 + 0.85 * (1.0 - r)) * end_w - slant + round).max(0.18 * end_w) / whole_len;
+                let mut dry_at = bristle_end(r1);
+                let q = if m_px > 0.0 { m_px / melt } else { 0.0 };
+                if m_px > 0.0 {
+                    // The end of the fade follows the neighbouring tips continuously in fully open paint.
+                    let next = b + 1;
+                    let next_r1 = if (-1..=nbi).contains(&next) { bristles[(next + 1) as usize][0] } else { hf(id, next as u32) };
+                    let weight = smooth(0.0, 1.0, across - b as f32);
+                    dry_at += q * weight * (bristle_end(next_r1) - dry_at);
+                }
                 let landed = smooth(land_at, land_at + (0.25 + 0.35 * r2) * end_w / whole_len, whole);
-                let lift_k = 1.0 - smooth(dry_at - 0.10 * end_w / whole_len, dry_at + 0.12 * end_w / whole_len, whole);
+                // Both tips, hence their weighted mean, are at least 0.18 end_w before the cut. The fade and cut
+                // gain the same forward extension, so the 0.12 end_w after dry_at leaves at least 0.06 end_w clear.
+                let ext = e_px / whole_len;
+                let lift_k = 1.0
+                    - smooth(
+                        dry_at - 0.10 * end_w / whole_len - END_LEAD * END_MELT * ext,
+                        dry_at + 0.12 * end_w / whole_len + (1.0 - END_LEAD) * END_MELT * ext,
+                        whole,
+                    );
                 // SPEED: the coverage below is this product times more factors in [0, 1], so (rounding being
                 // monotonic) if this is already too little to lay, the full product is too: skip the rest
                 if landed * lift_k * m_k <= 0.004 {
@@ -966,15 +1016,6 @@ impl Painting {
                 };
                 let u = u + s.along;
                 let half = s.width / 2.0 * taper * (0.94 + 0.12 * noise(u / (9.0 * z), 0.0, id));
-                let i = y as usize * width + x as usize;
-                let m_px = if melt > 0.0 {
-                    // A later piece feathers into the paint from before the sweep's first touch here.
-                    let ((open, opened_by), before_sweep) = wet_paint.as_ref().expect("a wet stroke needs Painting::keep_wet first");
-                    let openness = if sweep_tag == Some(opened_by[i]) { before_sweep[i][3] } else { open[i] };
-                    melt * openness
-                } else {
-                    0.0
-                };
                 let side = if m_px > 0.0 {
                     if v.abs() > half + m_px {
                         continue;
@@ -986,12 +1027,21 @@ impl Painting {
                     }
                     smooth(0.0, edge_soft, half - v.abs())
                 };
-                // (each bristle reads the noise at its own phase: sharing the lattice lined every bristle's skips up in
-                // columns, a fine vertical grain across the stroke; outside the dry zone the first factor is exactly
-                // 0, and so is skip, so the noise isn't needed there)
+                // Each bristle reads the noise at its own phase. Up to dry_k = 0.45 even its largest skip
+                // leaves full coverage. In open paint the gaps gradually fill to the measured mean at this dryness.
                 let dry_k = smooth(dry_at - (0.18f32).min(2.5 * s.width / whole_len), dry_at, whole);
-                let skip = if dry_k == 0.0 { 0.0 } else { dry_k * (0.35 + 0.65 * noise(u / (5.0 * z) + 37.0 * r3, b as f32 * 3.7, id ^ 9)) };
-                let mut a = landed * side * (1.0 - smooth(0.45, 0.8, skip)) * lift_k;
+                let mut skipf = 1.0;
+                if dry_k > 0.45 {
+                    let skip = dry_k * (0.35 + 0.65 * noise(u / (5.0 * z) + 37.0 * r3, b as f32 * 3.7, id ^ 9));
+                    skipf -= smooth(0.45, 0.8, skip);
+                    if m_px > 0.0 {
+                        let at = dry_k * 20.0;
+                        let lo = (at as usize).min(MEAN_SKIP_COVERAGE.len() - 2);
+                        let mean = MEAN_SKIP_COVERAGE[lo] + (at - lo as f32) * (MEAN_SKIP_COVERAGE[lo + 1] - MEAN_SKIP_COVERAGE[lo]);
+                        skipf += q * (mean - skipf);
+                    }
+                }
+                let mut a = landed * side * skipf * lift_k;
                 if s.tool == Tool::Knife {
                     a *= smooth(0.25, 0.45, noise(u / (7.0 * z), v / (2.5 * z), id ^ 77) + 0.35 * (1.0 - whole));
                 }
@@ -1045,8 +1095,8 @@ impl Painting {
                     let [r, g, b, openness] = mix_from.expect("a wet stroke needs Painting::keep_wet first");
                     let mut m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
                     if m_px > 0.0 {
-                        let t = ((v.abs() - (half - edge_soft)) / (edge_soft + m_px)).clamp(0.0, 1.0);
-                        m += (0.9 - m).max(0.0) * t;
+                        let t_side = ((v.abs() - (half - edge_soft)) / (edge_soft + m_px)).clamp(0.0, 1.0);
+                        m += (0.9 - m).max(0.0) * t_side;
                     }
                     if m > 0.004 {
                         c = km_mix(c, [r, g, b], m);
@@ -2847,8 +2897,8 @@ pub struct Sweep<'a> {
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
     /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
     /// the sweep, so its joints do not show. Needs `keep_wet`.
-    /// Into open paint the touch's sides also melt: they feather outward by up to `MELT` brush widths at `wet` 1,
-    /// mixing more with the paint there toward the edge.
+    /// In open paint the sides feather outward by up to `MELT` brush widths at `wet` 1, mixing more with the
+    /// paint there toward the edge. Each bristle's lift fade widens by `END_MELT` times the side melt, mostly forward.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -7052,11 +7102,11 @@ mod tests {
         (blue_band(true), sweep_path(&[[6.0, 60.0], [186.0, 60.0]], &yellow)[0])
     }
 
-    fn dark_band_and_light_touch() -> (Painting, Stroke) {
+    fn dark_band_and_light_touch(undercoat_wet: f32) -> (Painting, Stroke) {
         let mut p = Painting::with_size(256, 96, CREAM);
         p.keep_wet();
         for (id, y) in [(11, 32.0), (19, 64.0)] {
-            let dark = Sweep { wet: 0.3, ..Sweep::new(Tool::Flat, Width::Even(64.0), [0.23, 0.27, 0.13], id) };
+            let dark = Sweep { wet: undercoat_wet, ..Sweep::new(Tool::Flat, Width::Even(64.0), [0.23, 0.27, 0.13], id) };
             for s in sweep_path(&[[-64.0, y], [320.0, y]], &dark) {
                 p.stroke(&s, None);
             }
@@ -7069,7 +7119,7 @@ mod tests {
     fn a_wet_touch_melts_into_open_paint() {
         let _style = styled(Style::DEFAULT);
         let edges = |wet| {
-            let (mut p, touch) = dark_band_and_light_touch();
+            let (mut p, touch) = dark_band_and_light_touch(0.3);
             let before = p.col.clone();
             p.stroke(&Stroke { wet, ..touch }, None);
             // Average the touch's contrast against the paint it covered over the middle 100 px of its length.
@@ -7102,10 +7152,189 @@ mod tests {
     }
 
     #[test]
+    fn the_skip_table_follows_the_bristles_noise() {
+        // Stratify the original lattice along all three axes: 65,536 samples per entry instead of 4,194,304.
+        // Allow half a percentage point of coverage for sampling error.
+        for i in [9, 12, 16, 20] {
+            let dry_k = i as f32 / 20.0;
+            let mut sum = 0.0;
+            for id in (0..256).step_by(8) {
+                for b in (-8..56).step_by(2) {
+                    let r3 = hf(id ^ 0xAA, b as u32);
+                    for u in (-128..128).step_by(4) {
+                        let n = noise(u as f32 / 5.0 + 37.0 * r3, b as f32 * 3.7, id ^ 9);
+                        sum += f64::from(1.0 - smooth(0.45, 0.8, dry_k * (0.35 + 0.65 * n)));
+                    }
+                }
+            }
+            let measured = sum / 65_536.0;
+            assert!((measured - f64::from(MEAN_SKIP_COVERAGE[i])).abs() <= 0.005, "dryness {dry_k}: measured {measured}, table {}", MEAN_SKIP_COVERAGE[i]);
+        }
+    }
+
+    // The cream lay-in and horizontal touches of the U14g lift-off measurements.
+    fn lift_ground() -> Painting {
+        let mut p = Painting::with_size(256, 128, [233., 227., 212.].map(|v| v / 255.));
+        p.keep_wet();
+        for (id, y) in (0..=128).step_by(16).enumerate() {
+            let band = Sweep { wet: 0.3, ..Sweep::new(Tool::Flat, Width::Even(40.0), [180., 170., 162.].map(|v| v / 255.), id as u32 + 1) };
+            for s in sweep_path(&[[-128.0, y as f32], [384.0, y as f32]], &band) {
+                p.stroke(&s, None);
+            }
+        }
+        p
+    }
+
+    const LIFT_SEEDS: std::ops::Range<u32> = 1000..1016;
+
+    fn lift_touch(tool: Tool, width: usize, length: f32, wet: f32, seed: u32) -> Stroke {
+        let rows = width / 2;
+        let cy = (64 - rows / 2) as f32 + rows as f32 / 2.0;
+        let brush = Sweep { wet, load: 0.8, ..Sweep::new(tool, Width::Even(width as f32), [110., 123., 148.].map(|v| v / 255.), seed) };
+        let path = [[128.0 - length / 2.0, cy], [128.0 + length / 2.0, cy]];
+        let strokes = sweep_path(&path, &brush);
+        assert_eq!(strokes.len(), 1);
+        strokes[0]
+    }
+
+    fn lift_percentile(values: &mut [f32], fraction: f32) -> f32 {
+        values.sort_unstable_by(f32::total_cmp);
+        let at = fraction * (values.len() - 1) as f32;
+        values[at.floor() as usize] + at.fract() * (values[at.ceil() as usize] - values[at.floor() as usize])
+    }
+
+    // Each row's 90% to 10% contrast width, and the mean profile's 50% end, relative to the undisturbed ground.
+    fn lift_profile(touch: &Stroke, path_length: f32, dried: bool) -> (Vec<f32>, f32) {
+        let mut p = lift_ground();
+        if dried {
+            p.dry();
+        }
+        let before = p.col.clone();
+        p.stroke(touch, None);
+        let core_start = (128.0 - path_length / 8.0 - 0.5).ceil() as usize;
+        let core_end = (128.0 + path_length / 8.0 - 0.5).ceil() as usize;
+        let core = |row: &[f32]| row[core_start..core_end].iter().sum::<f32>() / (core_end - core_start) as f32;
+        let crossing = |row: &[f32], level: f32| {
+            let (i, pair) = row.windows(2).enumerate().rfind(|(_, p)| p[0] >= level && level > p[1]).expect("the touch must lift off");
+            i as f32 + 0.5 + (level - pair[0]) / (pair[1] - pair[0])
+        };
+        let rows = touch.width as usize / 2;
+        let start = 64 - rows / 2;
+        let mut average = vec![0.0; p.size()[0]];
+        let mut widths = Vec::with_capacity(rows);
+        for y in start..start + rows {
+            let row: Vec<_> = (y * average.len()..(y + 1) * average.len()).map(|i| lum3(before[i]) - lum3(p.col[i])).collect();
+            let full = core(&row);
+            widths.push(crossing(&row, 0.1 * full) - crossing(&row, 0.9 * full));
+            for (mean, value) in average.iter_mut().zip(row) {
+                *mean += value / rows as f32;
+            }
+        }
+        (widths, crossing(&average, 0.5 * core(&average)))
+    }
+
+    #[test]
+    fn a_wet_touch_melts_where_it_lifts_off() {
+        let _style = styled(Style::DEFAULT);
+        // New M2 uses the shortest melted middle row and the dried rows' p25. U14g's 64-seed medians
+        // were 5.46 on S1 and 6.66 on S7, margins of 3.46 and 4.66 above the required twofold widening.
+        for (tool, width, length, wet) in [(Tool::Flat, 36, 160.0, 0.6), (Tool::Filbert, 26, 120.0, 0.9)] {
+            let mut ratios: Vec<_> = LIFT_SEEDS
+                .map(|seed| {
+                    let touch = lift_touch(tool, width, length, wet, seed);
+                    let (melted, _) = lift_profile(&touch, length, false);
+                    let (mut dried, _) = lift_profile(&touch, length, true);
+                    melted.into_iter().fold(f32::INFINITY, f32::min) / lift_percentile(&mut dried, 0.25)
+                })
+                .collect();
+            let median = lift_percentile(&mut ratios, 0.5);
+            assert!(median >= 2.0, "{tool:?}: median lift width ratio {median}");
+        }
+    }
+
+    #[test]
+    fn the_lift_off_melt_keeps_the_stroke_length() {
+        let _style = styled(Style::DEFAULT);
+        // Mean signed movement of the 50% end in U14g was +0.298 px on S4 and +0.334 px on S7.
+        // The 1 px tolerance leaves 0.702 px and 0.666 px for the smaller seed panel.
+        for (tool, width, length, wet) in [(Tool::Flat, 12, 60.0, 0.6), (Tool::Filbert, 26, 120.0, 0.9)] {
+            let movement = LIFT_SEEDS
+                .map(|seed| {
+                    let touch = lift_touch(tool, width, length, wet, seed);
+                    lift_profile(&touch, length, false).1 - lift_profile(&touch, length, true).1
+                })
+                .sum::<f32>()
+                / LIFT_SEEDS.len() as f32;
+            assert!(movement.abs() <= 1.0, "{tool:?}: mean 50% end moved {movement} px");
+        }
+    }
+
+    #[test]
+    fn a_short_dabs_melt_stays_short() {
+        let _style = styled(Style::DEFAULT);
+        // H1's 30 px path makes a 37.2 px stroke. U14g's furthest changed pixel centre was 12.5 px
+        // beyond the path in 64 seeds, leaving 0.776 px inside the cap plus one pixel of raster tolerance.
+        for seed in LIFT_SEEDS {
+            let touch = lift_touch(Tool::Flat, 60, 30.0, 0.6, seed);
+            let mut p = lift_ground();
+            let (colour, thickness) = (p.col.clone(), p.thick.clone());
+            p.stroke(&touch, None);
+            let last =
+                (0..p.col.len()).filter(|&i| p.col[i] != colour[i] || p.thick[i] != thickness[i]).map(|i| i % p.size()[0]).max().expect("dab must paint");
+            let past_end = last as f32 + 0.5 - 143.0;
+            // END_CAP (0.33) written out, so that a larger cap fails here.
+            assert!(past_end <= 0.33 * touch.len + 1.0, "seed {seed}: last paint {past_end} px past the path");
+        }
+    }
+
+    // Pin the unlit RGB8 frames, the same colour plane measured by the U14 touch harness.
+    fn paint_fingerprint(p: &Painting) -> u64 {
+        fingerprint(p.col.iter().flatten().map(|&v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+    }
+
+    #[test]
+    fn the_dry_brush_keeps_its_frame() {
+        let _style = styled(Style::DEFAULT);
+        let mut p = Painting::with_size(256, 92, CREAM).with_origin([17, 29]);
+        let drag = Sweep { tooth: 0.09, ..Sweep::new(Tool::Flat, Width::Even(44.0), [0.56, 0.36, 0.24], 1000) };
+        for s in sweep_path(&[[4.0, 46.0], [252.0, 46.0]], &drag) {
+            p.stroke(&s, None);
+        }
+        assert_eq!(paint_fingerprint(&p), 0x1e76_02e0_2308_d6ae);
+    }
+
+    #[test]
+    fn a_scumble_over_the_same_set_paint_keeps_its_frame() {
+        let _style = styled(Style::DEFAULT);
+        let (mut p, touch) = dark_band_and_light_touch(0.0);
+        p.dry();
+        p.stroke(&Stroke { wet: 0.8, ..touch }, None);
+        assert_eq!(paint_fingerprint(&p), 0x913d_d4ab_e55f_e73d);
+    }
+
+    #[test]
+    fn a_scumble_depends_only_on_the_set_paint() {
+        let _style = styled(Style::DEFAULT);
+        let (mut set, touch) = dark_band_and_light_touch(0.3);
+        set.dry();
+        let [w, h] = set.size();
+        let mut copy = Painting::with_size(w, h, CREAM);
+        copy.keep_wet();
+        copy.col.copy_from_slice(&set.col);
+        copy.thick.copy_from_slice(&set.thick);
+        copy.strokes = set.strokes; // The native fixture's standalone touch takes its seed from the next stroke number.
+        let scumble = Stroke { wet: 0.8, ..touch };
+        set.stroke(&scumble, None);
+        copy.stroke(&scumble, None);
+        assert!(bytemuck::cast_slice::<_, u8>(&set.col) == bytemuck::cast_slice::<_, u8>(&copy.col), "scumbled colour differs");
+        assert!(bytemuck::cast_slice::<_, u8>(&set.thick) == bytemuck::cast_slice::<_, u8>(&copy.thick), "scumbled thickness differs");
+    }
+
+    #[test]
     fn a_wet_touch_on_set_paint_keeps_its_edge() {
         let _style = styled(Style::DEFAULT);
-        let (mut dry, touch) = dark_band_and_light_touch();
-        let (mut wet, _) = dark_band_and_light_touch();
+        let (mut dry, touch) = dark_band_and_light_touch(0.3);
+        let (mut wet, _) = dark_band_and_light_touch(0.3);
         dry.dry();
         wet.dry();
         dry.stroke(&touch, None);
