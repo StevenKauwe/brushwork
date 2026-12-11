@@ -7553,8 +7553,8 @@ mod tests {
         for s in sweep_path(&[[4.0, 46.0], [252.0, 46.0]], &drag) {
             p.stroke(&s, None);
         }
-        // New fingerprint with the continuous breakup (paintings-C11).
-        assert_eq!(paint_fingerprint(&p), 0xe131_68a9_2f05_5ac8);
+        // New fingerprint with the colour-lane fade (paintings-C11b).
+        assert_eq!(paint_fingerprint(&p), 0xb980_1300_016c_1421);
     }
 
     #[test]
@@ -7563,8 +7563,8 @@ mod tests {
         let (mut p, touch) = dark_band_and_light_touch(0.0);
         p.dry();
         p.stroke(&Stroke { wet: 0.8, ..touch }, None);
-        // New fingerprint with the continuous breakup (paintings-C11).
-        assert_eq!(paint_fingerprint(&p), 0xc85c_4636_c637_60cb);
+        // New fingerprint with the colour-lane fade (paintings-C11b).
+        assert_eq!(paint_fingerprint(&p), 0x9434_e39c_4055_b7b3);
     }
 
     #[test]
