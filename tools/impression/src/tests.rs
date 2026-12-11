@@ -316,3 +316,160 @@ fn broad_gaussian_matches_three_reflected_boxes_even_on_a_small_plane() {
     assert!(actual.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-10));
     assert_eq!(filter::gaussian(&plane, w as usize, 0.49), plane);
 }
+
+fn assert_sample_lab(actual: [f64; 3], expected: [f64; 3]) {
+    assert!(actual.into_iter().zip(expected).all(|(a, b)| (a - b).abs() <= 0.005001), "Lab {actual:?}, expected {expected:?}");
+}
+
+#[test]
+fn uniform_sample_has_one_cluster_and_zero_spread() {
+    let image = RgbImage::from_pixel(12, 10, Rgb([68, 136, 119]));
+    let report = sample(&image, &["0,0,12,10"], None, 3, None).unwrap();
+    let area = &report.areas[0];
+    assert_eq!(area.pixels, 120);
+    assert_eq!(area.image.mean_hex, "#448877");
+    assert_eq!(area.image.l_spread, 0.0);
+    assert_eq!(area.image.clusters.len(), 1);
+    let cluster = &area.image.clusters[0];
+    assert_eq!((cluster.share, cluster.hex.as_str(), cluster.lab), (1.0, "#448877", area.image.mean));
+    assert_eq!(area.image.cluster_stride, Some(1));
+}
+
+#[test]
+fn red_and_blue_stripes_keep_both_inks_and_mix_in_linear_light() {
+    let red = [255, 0, 0];
+    let blue = [0, 0, 255];
+    let stripes = RgbImage::from_fn(80, 40, |x, _| Rgb(if (x / 4).is_multiple_of(2) { red } else { blue }));
+    let report = sample(&stripes, &["0,0,80,40"], None, 2, Some([1, 1])).unwrap();
+    let stats = &report.areas[0].image;
+    let mix = colour::lab(colour::linear_rgb_to_xyz([0.5, 0.0, 0.5]));
+    assert_sample_lab(stats.mean, mix);
+    assert_eq!(stats.mean_hex, "#bc00bc");
+    assert_eq!(stats.grid.as_ref().unwrap()[0][0], Some(stats.mean));
+    assert!((stats.chroma - mix[1].hypot(mix[2])).abs() < 0.005);
+    assert_eq!(stats.clusters.len(), 2);
+    let [red_lab, blue_lab] = [red, blue].map(|c| colour::lab(colour::srgb_to_xyz(c.map(f64::from))));
+    assert!((stats.l_spread - (red_lab[0] - blue_lab[0]) / 2.0).abs() < 0.005);
+    for (cluster, (ink, expected)) in stats.clusters.iter().zip([("#ff0000", red_lab), ("#0000ff", blue_lab)]) {
+        assert_eq!(cluster.share, 0.5);
+        assert_eq!(cluster.hex, ink);
+        assert_sample_lab(cluster.lab, expected);
+    }
+    println!("red/blue mean {:?} {}, spread {}, clusters {:?}", stats.mean, stats.mean_hex, stats.l_spread, stats.clusters);
+}
+
+#[test]
+fn triangle_and_fractional_box_select_pixel_centres() {
+    let image = RgbImage::from_pixel(100, 100, Rgb([25, 35, 45]));
+    let triangle = "poly:0,0;100,0;0,100";
+    let fractional = "-2,0.5,2.5,3.5";
+    let report = sample(&image, &[triangle, fractional], None, 0, Some([2, 2])).unwrap();
+    let inside = (0..100).flat_map(|y| (0..100).map(move |x| (f64::from(x) + 0.5, f64::from(y) + 0.5))).filter(|(cx, cy)| cx + cy < 100.0).count();
+    let [a, b] = report.areas.as_slice() else { panic!("expected two areas") };
+    assert_eq!((a.area.as_str(), a.pixels), (triangle, inside));
+    assert_eq!(a.image.grid.as_ref().unwrap()[1][1], None);
+    assert_eq!((b.area.as_str(), b.pixels), (fractional, 6));
+    assert!(a.image.clusters.is_empty() && a.image.cluster_stride.is_none());
+    println!("triangle {} pixels, clipped fractional box {} pixels", a.pixels, b.pixels);
+}
+
+#[test]
+fn grid_uses_clipped_geometric_bounds_and_even_odd_membership() {
+    let bands = RgbImage::from_fn(8, 8, |x, _| if x < 4 { Rgb([0; 3]) } else { Rgb([255; 3]) });
+    // The clipped triangle has horizontal bounds [1, 7]. All white pixels fall in column 2.
+    let report = sample(&bands, &["poly:-5,-4;7,-4;7,4", "poly:0,0;4,4;0,4;4,0", "poly:-2,7;5,6;-2,3"], None, 0, Some([2, 1])).unwrap();
+    let grid = report.areas[0].image.grid.as_ref().unwrap();
+    assert_eq!(grid[0], [Some([0.0; 3]), Some([100.0, 0.0, 0.0])]);
+    assert_eq!(report.areas[1].pixels, 8);
+    // On the last triangle both rows at y=4.5 and 6.5 end at x=1.5, exclusive.
+    assert_eq!(report.areas[2].pixels, 6);
+}
+
+#[test]
+fn reference_sampling_uses_compares_crop_resizer_and_refusal() {
+    let paint = RgbImage::from_pixel(50, 50, Rgb([0, 0, 255]));
+    let reference = RgbImage::from_fn(112, 100, |x, _| if x < 6 { Rgb([0, 255, 0]) } else { Rgb([255, 0, 0]) });
+    let measure = |reference: &RgbImage| sample(&paint, &["0,0,50,50"], Some(reference), 2, None);
+    let report = measure(&reference).unwrap();
+    let area = &report.areas[0];
+    let other = area.against.as_ref().unwrap();
+    assert_eq!(area.pixels, 2500);
+    assert_eq!(other.mean_hex, "#ff0000");
+    assert_sample_lab(other.mean, colour::lab(colour::srgb_to_xyz([255.0, 0.0, 0.0])));
+    assert_eq!(other.l_spread, 0.0);
+    assert_eq!(area.delta_e, Some(52.88));
+
+    // Each destination pixel covers two different sRGB columns. Preserve their fractional mean.
+    let stripes = RgbImage::from_fn(112, 100, |x, _| Rgb([if x.is_multiple_of(2) { 0 } else { 255 }; 3]));
+    let resampled = measure(&stripes).unwrap();
+    assert_sample_lab(resampled.areas[0].against.as_ref().unwrap().mean, colour::lab(colour::srgb_to_xyz([127.5; 3])));
+    let too_wide = RgbImage::new(120, 100);
+    let error = measure(&too_wide).unwrap_err();
+    assert_eq!(error, compare(&too_wide, &paint, &Options::default()).unwrap_err());
+    assert!(error.contains("over 6% per edge"));
+}
+
+#[test]
+fn quadrant_grid_reports_four_ink_colours_in_row_order() {
+    let inks = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255; 3]];
+    let image = RgbImage::from_fn(8, 8, |x, y| Rgb(inks[(y / 4 * 2 + x / 4) as usize]));
+    let report = sample(&image, &["0,0,8,8"], None, 0, Some([2, 2])).unwrap();
+    let grid = report.areas[0].image.grid.as_ref().unwrap();
+    assert_eq!(grid.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+    for (cell, ink) in grid.iter().flatten().zip(inks) {
+        assert_sample_lab(cell.unwrap(), colour::lab(colour::srgb_to_xyz(ink.map(f64::from))));
+    }
+    println!("quadrant grid {grid:?}");
+}
+
+#[test]
+fn three_equal_clusters_apportion_one_hundred_hundredths() {
+    let image = RgbImage::from_fn(9, 1, |x, _| Rgb([[255, 0, 0], [0, 255, 0], [0, 0, 255]][x as usize % 3]));
+    let report = sample(&image, &["0,0,9,1"], None, 8, None).unwrap();
+    let clusters = &report.areas[0].image.clusters;
+    assert_eq!(clusters.iter().map(|c| c.share).collect::<Vec<_>>(), [0.34, 0.33, 0.33]);
+    assert_eq!(clusters.iter().map(|c| c.hex.as_str()).collect::<Vec<_>>(), ["#ff0000", "#0000ff", "#00ff00"]);
+}
+
+#[test]
+fn lloyd_moves_a_grey_to_its_new_nearest_centre() {
+    let inks = [0, 24, 72, 120, 192];
+    let image = RgbImage::from_fn(5, 1, |x, _| Rgb([inks[x as usize]; 3]));
+    let report = sample(&image, &["0,0,5,1"], None, 2, None).unwrap();
+    let groups = &report.areas[0].image.clusters;
+    // 120 starts nearer the median seed (72), then moves to the group seeded by 192.
+    for (group, members) in groups.iter().zip([&inks[..3], &inks[3..]]) {
+        let ls = members.iter().map(|&v| colour::lab(colour::srgb_to_xyz([f64::from(v); 3]))[0]);
+        assert_sample_lab(group.lab, [ls.sum::<f64>() / members.len() as f64, 0.0, 0.0]);
+        assert_eq!(group.share, members.len() as f64 / 5.0);
+    }
+    assert_eq!(groups.len(), 2);
+}
+
+#[test]
+fn fixed_stride_only_subsamples_the_clusters() {
+    let stripes = RgbImage::from_fn(402, 100, |x, _| Rgb(if x.is_multiple_of(2) { [255, 0, 0] } else { [0, 0, 255] }));
+    let report = sample(&stripes, &["0,0,402,100"], None, 3, Some([1, 1])).unwrap();
+    let area = &report.areas[0];
+    let stats = &area.image;
+    assert_eq!(area.pixels, 40_200);
+    assert_eq!(stats.cluster_stride, Some(2));
+    assert_eq!(stats.clusters.len(), 1);
+    assert_eq!((stats.clusters[0].hex.as_str(), stats.clusters[0].share), ("#ff0000", 1.0));
+    assert_eq!(stats.mean_hex, "#bc00bc");
+    assert_eq!(stats.l_spread, 10.47);
+    assert_eq!(stats.grid.as_ref().unwrap()[0][0], Some(stats.mean));
+}
+
+#[test]
+fn an_off_stride_median_leaves_room_for_all_three_sampled_inks() {
+    let inks = [[255, 0, 0], [0, 0, 255], [255, 0, 255]];
+    let image = RgbImage::from_fn(900, 90, |x, _| Rgb(if x.is_multiple_of(3) { inks[(x / 3 % 3) as usize] } else { [0, 255, 0] }));
+    let report = sample(&image, &["0,0,900,90"], None, 3, None).unwrap();
+    let stats = &report.areas[0].image;
+    assert_eq!(stats.cluster_stride, Some(3));
+    let mut hexes: Vec<_> = stats.clusters.iter().map(|c| c.hex.as_str()).collect();
+    hexes.sort_unstable();
+    assert_eq!(hexes, ["#0000ff", "#ff0000", "#ff00ff"]);
+    assert_eq!(stats.clusters.iter().map(|c| c.share).collect::<Vec<_>>(), [0.34, 0.33, 0.33]);
+}

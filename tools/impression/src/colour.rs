@@ -24,17 +24,32 @@ fn transform(matrix: [[f64; 3]; 3], [x, y, z]: [f64; 3]) -> [f64; 3] {
     matrix.map(|[a, b, c]| a * x + b * y + c * z)
 }
 
+pub(crate) fn linear_rgb_to_xyz(linear: [f64; 3]) -> [f64; 3] {
+    transform(SRGB_TO_XYZ, linear)
+}
+
 pub(crate) fn srgb_to_xyz(rgb: [f64; 3]) -> [f64; 3] {
     let linear = rgb.map(|v| {
         let s = v / 255.0;
         if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
     });
-    transform(SRGB_TO_XYZ, linear)
+    linear_rgb_to_xyz(linear)
 }
 
 pub(crate) fn lab([x, y, z]: [f64; 3]) -> [f64; 3] {
     let [fx, fy, fz] = [x / 0.95047, y, z / 1.08883].map(|t| if t > 216.0 / 24389.0 { t.cbrt() } else { ((24389.0 / 27.0) * t + 16.0) / 116.0 });
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+pub(crate) fn lab_to_xyz([l, a, b]: [f64; 3]) -> [f64; 3] {
+    let fy = (l + 16.0) / 116.0;
+    let [x, y, z] = [fy + a / 500.0, fy, fy - b / 200.0].map(|t| if t > 6.0 / 29.0 { t.powi(3) } else { (116.0 * t - 16.0) / (24389.0 / 27.0) });
+    [x * 0.95047, y, z * 1.08883]
+}
+
+pub(crate) fn xyz_to_srgb(xyz: [f64; 3]) -> [f64; 3] {
+    const XYZ_TO_SRGB: [[f64; 3]; 3] = inverse(SRGB_TO_XYZ);
+    transform(XYZ_TO_SRGB, xyz).map(|v| 255.0 * if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 })
 }
 
 pub(crate) fn plain_and_viewed(rgb: &[[f64; 3]], width: usize, sigma_per_degree: f64) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {

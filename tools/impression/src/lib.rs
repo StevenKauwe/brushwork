@@ -4,6 +4,7 @@ mod colour;
 mod filter;
 mod handling;
 mod raster;
+mod sample;
 #[cfg(test)]
 mod tests;
 mod value;
@@ -13,6 +14,7 @@ use serde::Serialize;
 
 pub use colour::ciede2000;
 pub use raster::coordinate_grid;
+pub use sample::{AreaReport, Cluster, SampleReport, SampleStats, sample};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
