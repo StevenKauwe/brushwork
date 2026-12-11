@@ -113,6 +113,9 @@ scattered ones cannot.
 - To see what `value` sees, shrink both images to 64 px on the long side and compare them as lightness: the
   placement of lights and darks at that scale is the score.
 - `overall` is a geometric mean of the three, a convenience only.
+- The scores have noise: moving only a program's seeds moves `value` by about 0.01. Differences smaller than that
+  are not differences; choose between such revisions by eye, and keep each pass's seeds fixed while you change
+  another pass, so one edit doesn't reshuffle everything.
 
 ## 2 · The loop
 
