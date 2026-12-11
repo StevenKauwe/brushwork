@@ -90,8 +90,9 @@ on The Milkmaid it found the right places while its fixes were not a recipe. Loo
   van-gogh-C1; profile: [Van Gogh](handling/van-gogh.md))
 - **One centre per comma or crescent**: arcs round one shared centre print targets. (measured:
   [Roses](paintings/roses/README.md))
-- **Clip for straight ends**: a knife slab ends round; a clip polygon per slab gives straight, oblique ends.
-  (measured: [Loue](paintings/source-of-the-loue/README.md), ledger paintings-B15)
+- **Straight ends with `end`**: a knife slab ends round; give it `end` (0 cuts both ends square, up to 60 degrees
+  obliquely and parallel) and keep the slab longer than tan(end) x width. No clip polygon is needed. (measured:
+  journal 20261211T1319Z-format-b15-knife-ends, ledger paintings-B15)
 - **`carry` needs points 1–3 px apart**: it steps once per piece, and on a broad stroke a step of ΔE 3 or more prints
   rungs. `lint`: carry-rungs. (measured: journal 20261211T1508Z-principles)
 - **Overlap strokes by about half a width**, and give a mark about 1.3x the width measured on the reference: marks
