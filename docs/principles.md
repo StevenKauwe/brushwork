@@ -31,13 +31,15 @@ on The Milkmaid it found the right places while its fixes were not a recipe. Loo
 - **Thick paint at the focus, thin darks and background, placed on purpose to draw the eye.** (owner's observation;
   the literature for it was not read here)
 - **The lever is `load`** (thickness only, never colour): lights and focus 2.5–4, half-tones about 1, darks and
-  background 0.3–0.5, each divided by the engine's width factor clamp(width / 40, 0.3, 1.5). A difference reads at
-  1:1 at about 3x with `canvas.body` 0.6 or more. A later stroke replaces the thickness under it.
-  (measured: thickness probe, journal 20261211T1508Z-principles)
-- **Limited in Brushwork today.** Thick paint here means bristle ridges and bright lips, stronger with `body`: loading
-  The Milkmaid's lights striped her forehead and turned the collar to ridged smears. Smooth, fused impasto is the
-  open C item paintings-C13. Follow this plan where the master's thick paint is ridged (Van Gogh, Monet's crust,
-  Courbet's knife); for smooth lights check 1:1 first. (measured: ledger paintings-C13)
+  background 0.3–0.5. Ridged thickness scales as load × clamp(width / 40, 0.3, 1.5), so divide those loads by the
+  width factor. Level paint (`ridges` 0) stands 0.56 × load at any width. A difference reads at 1:1 at about 3x with
+  `canvas.body` 0.6 or more. In open paint a later stroke replaces the thickness under it. On paint that has set (a dry
+  pass) it never goes below it, so a glaze or thin stroke over dried impasto leaves it standing.
+  (measured: thickness probe, journal 20261211T1508Z-principles, ledger paintings-C13, journal
+  20261211T1742Z-c13-smooth-impasto)
+- **Smooth, fused lights.** For Vermeer's forehead and collar, use `ridges` 0 to lay thick paint level. Keep the
+  bristle ridges and bright lips where the master's thick paint shows them (Van Gogh, Monet's crust, Courbet's
+  knife). (measured: ledger paintings-C13, journal 20261211T1742Z-c13-smooth-impasto)
 - Our eight paintings are evenly thick (lights 0.77–1.10x the darks) except the Loue (1.75, knife lights).
   `lint` reports the ratio. (measured: thickness probe)
 

@@ -86,7 +86,8 @@ pub(crate) struct Cmd {
     /// cut ends (`Stroke::end`): 1 with `end_k` the tangent of the angle, 0 the brush's own
     pub end_cut: u32,
     pub end_k: f32,
-    pub _pad: [u32; 8],
+    pub ridges: f32,
+    pub _pad: [u32; 7],
 }
 // SAFETY: Cmd is repr(C), made only of f32/u32/i32 (and arrays of them), with no padding (64 x 4 bytes).
 const _: () = assert!(std::mem::size_of::<Cmd>() == 64 * 4);

@@ -4,6 +4,14 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `Stroke::ridges`, `Sweep::ridges` and brushwork-program's brush field `ridges` control how much relief the paint
+  keeps (paintings-C13). At 1 (the default) the brush leaves its bristle ridges and side lips. At 0 it lays a smooth
+  raised body, 0.56 × load at any width. On a canvas that keeps its paint wet, a stroke never lays below the paint that has set (the
+  thickness at the last `keep_wet` or `dry`), so thin paint and glazes leave dried impasto standing. **Intentional
+  look change** for programs with dry passes (five of the eight checked-in paintings repaint; three are byte-identical).
+  The GPU lays `ridges` and refuses a canvas that uses `keep_wet`, so both backends paint every canvas the GPU takes alike. **Breaking for literals without `..`**: add `ridges: 1.0` to a
+  `Stroke` or `Sweep` and `ridges: None` to a `brushwork_program::Brush`.
+
 - brushwork-program: `lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]` warns where a program
   breaks a principle in the new docs/principles.md (the critical techniques, each with its values and evidence):
   lights laid wet into open darker paint that still show dissolved, lights or the focus no thicker than the darks or

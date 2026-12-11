@@ -195,6 +195,9 @@ const SMALLEST: f32 = 7.0;
 const STEADY_PICKUP: f32 = 0.18;
 /// How far the paint stands up unless a painting says otherwise (`Painting::body`).
 const BODY: f32 = 0.4;
+/// How thick level paint (`Stroke::ridges` 0) stands for each unit of load: the brush's own mean (its bristles'
+/// mean load 0.8 times its mean along the stroke 0.7), so levelling a 40 px stroke keeps its paint.
+const LEVEL: f32 = 0.56;
 /// How many of a brush's bristles carry its second colour unless a stroke says otherwise.
 pub const ALT_SHARE: f32 = 0.22;
 /// How far a fully wet touch's sides feather into fully open paint, in brush widths. Each bristle's lift fade
@@ -344,6 +347,9 @@ pub struct Painting {
     open: Option<Vec<f32>>,
     /// Which sweep (its number in `sweeps`) last painted each pixel, or 0 for a whole stroke.
     opened_by: Option<Vec<u32>>,
+    /// The thickness of the paint that has set (as it stood at the last `keep_wet` or `dry`): a later stroke never
+    /// lays its paint below it. Kept with `open`.
+    set: Option<Vec<f32>>,
     /// Sweeps laid since paint began to be kept wet (`keep_wet`), counting from 1: the number `opened_by` holds.
     sweeps: u32,
     /// The `part` ident of the last stroke laid, while paint is kept wet.
@@ -417,6 +423,11 @@ pub struct Stroke {
     /// a wider brush). The fade lies inside the stroke's width, so a full-value core needs a width of more than twice
     /// it. `Dynamics::edge_softness` scales it as it scales the tool's own.
     pub softness: Option<f32>,
+    /// How much of the brush's own relief the paint keeps (0 to 1): 1 (the default) is the brush's bristle ridges,
+    /// the lips squeezed out at its sides and the paint thinning towards the lift, all scaled with the brush's width
+    /// (clamp(width / 40, 0.3, 1.5)); 0 lays the same paint level, as thick as its load alone (0.56 x load, whatever
+    /// the width), so thick paint reads as a smooth raised body. In between, part way.
+    pub ridges: f32,
     /// How the stroke's ends are cut: None (the default) is the brush's own landing and lift-off (rounded, slanted at
     /// random, ragged bristle by bristle); `Some(angle)` cuts both ends straight, `angle` radians from square across
     /// the stroke (0 square; the two ends parallel, as a knife held at a slant leaves them) and as soft as the sides.
@@ -526,6 +537,7 @@ impl Painting {
             coverage: None,
             open: None,
             opened_by: None,
+            set: None,
             sweeps: 0,
             last_ident: None,
             before_sweep: None,
@@ -564,6 +576,7 @@ impl Painting {
             coverage: None,
             open: None,
             opened_by: None,
+            set: None,
             sweeps: 0,
             last_ident: None,
             before_sweep: None,
@@ -636,6 +649,7 @@ impl Painting {
         self.sweeps = 0;
         self.last_ident = None;
         self.before_sweep = Some(vec![[0.0; 6]; self.col.len()]);
+        self.set = Some(self.thick.clone());
     }
 
     /// End the session by setting all open paint kept by `keep_wet`. The next stroke goes onto dry paint.
@@ -643,6 +657,9 @@ impl Painting {
         if let (Some(open), Some(opened_by)) = (&mut self.open, &mut self.opened_by) {
             open.fill(0.0);
             opened_by.fill(0);
+        }
+        if let Some(set) = &mut self.set {
+            set.copy_from_slice(&self.thick);
         }
         self.last_ident = None;
     }
@@ -678,6 +695,7 @@ impl Painting {
             coverage: None,
             open: None,
             opened_by: None,
+            set: None,
             sweeps: 0,
             last_ident: None,
             before_sweep: None,
@@ -845,8 +863,10 @@ impl Painting {
         };
         if let Some(rec) = self.rec.as_mut() {
             // The lift-off melt (U14) is CPU-only and must be mirrored in strokes.wgsl when the GPU learns wet.
-            if s.wet != 0.0 || s.tooth != 0.0 || s.alt_share != ALT_SHARE {
-                rec.refused.get_or_insert_with(|| "a stroke uses wet, tooth or alt_share, which the GPU does not lay yet: paint this canvas on the CPU".into());
+            if s.wet != 0.0 || s.tooth != 0.0 || s.alt_share != ALT_SHARE || self.open.is_some() {
+                rec.refused.get_or_insert_with(|| {
+                    "a stroke uses wet, tooth or alt_share, or the canvas keeps its paint wet (keep_wet), which the GPU does not lay yet: paint this canvas on the CPU".into()
+                });
                 return;
             }
             // GPU: write the finished stroke down, with the x range it can touch in each band of 16 rows (for
@@ -935,6 +955,7 @@ impl Painting {
                 y1,
                 end_cut: end_k.is_some() as u32,
                 end_k: end_k.unwrap_or(0.0),
+                ridges: s.ridges,
                 ..Default::default()
             };
             rec.push(cmd, pigment.then_some(&worked), bands);
@@ -1182,10 +1203,16 @@ impl Painting {
                         }
                     }
                 }
-                // thickness: most where the loaded brush lands, least where it lifts; a new stroke flattens what it crosses
-                let lay = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + lips * lip) * knife_k * size_k * ridge_k;
-                // the brush leaves ITS thickness: going over the same place twice in one sweep adds nothing
-                self.thick[i] += (lay - self.thick[i]) * cover;
+                // thickness: most where the loaded brush lands, least where it lifts, in the brush's ridges and lips;
+                // `ridges` below 1 levels it towards the same paint laid flat, as thick as its load alone
+                let ridged = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + lips * lip) * knife_k * size_k * ridge_k;
+                let lay = ridged + (1.0 - s.ridges) * (s.load * LEVEL * knife_k * ridge_k - ridged);
+                // The brush leaves ITS thickness in the wet paint (it pushes it about: going over the same place
+                // twice in one sweep adds nothing), but never below paint that has set: a thin stroke or a veil on
+                // dry impasto goes over it and leaves it standing. A canvas that does not keep its paint wet (no
+                // `keep_wet`) has no set paint, as on the GPU.
+                let target = self.set.as_ref().map_or(lay, |set| lay + (set[i] - lay).max(0.0));
+                self.thick[i] += (target - self.thick[i]) * cover;
             }
         }
     }
@@ -2495,6 +2522,7 @@ fn paint_form_band(
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
                     softness: None,
+                    ridges: 1.0,
                     end: None,
                     wet: 0.0,
                     opacity: opacity * 0.95 * e,
@@ -2608,6 +2636,7 @@ fn paint_form_band(
                 alt_share: ALT_SHARE,
                 tooth: 0.0,
                 softness: None,
+                ridges: 1.0,
                 end: None,
                 wet: 0.0,
                 opacity: opacity * (0.86 + 0.12 * hf(id, 9)) * edge_k,
@@ -2963,6 +2992,11 @@ pub struct Sweep<'a> {
     pub tooth: f32,
     /// How soft the stroke's sides are, in pixels (`Stroke::softness`). None (the default): the tool's own.
     pub softness: Option<f32>,
+    /// How much of the brush's own relief the paint on each piece keeps (0 to 1): 1 (the default) is the brush's bristle ridges,
+    /// the lips squeezed out at its sides and the paint thinning towards the lift, all scaled with the brush's width
+    /// (clamp(width / 40, 0.3, 1.5)); 0 lays the same paint level, as thick as its load alone (0.56 x load, whatever
+    /// the width), so thick paint reads as a smooth raised body. In between, part way.
+    pub ridges: f32,
     /// How the ends are cut, in radians from square (`Stroke::end`). None (the default): the brush's own.
     pub end: Option<f32>,
     pub bend: f32,
@@ -2994,6 +3028,7 @@ impl<'a> Sweep<'a> {
             load: 1.0,
             tooth: 0.0,
             softness: None,
+            ridges: 1.0,
             end: None,
             bend: 0.0,
             ident,
@@ -3049,6 +3084,7 @@ pub fn sweep_path(path: &[[f32; 2]], s: &Sweep) -> Vec<Stroke> {
                 load: s.load,
                 tooth: s.tooth,
                 softness: s.softness,
+                ridges: s.ridges,
                 end: s.end,
                 part: Some((s.ident, j == 0 && s.span.0 <= 0.0, j == last && s.span.1 >= 1.0)),
                 span: (s0 + k * (walked / total), s0 + k * ((walked + l) / total)),
@@ -3106,6 +3142,7 @@ fn sweep(
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
                     softness: None,
+                    ridges: 1.0,
                     end: None,
                     wet: 0.0,
                     opacity: opacity * state,
@@ -4241,6 +4278,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                                 alt_share: ALT_SHARE,
                                 tooth: 0.0,
                                 softness: None,
+                                ridges: 1.0,
                                 end: None,
                                 wet: 0.0,
                                 opacity: 0.98,
@@ -4286,6 +4324,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                             alt_share: ALT_SHARE,
                             tooth: 0.0,
                             softness: None,
+                            ridges: 1.0,
                             end: None,
                             wet: 0.0,
                             opacity: 0.97,
@@ -5958,6 +5997,7 @@ mod tests {
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
                     softness: None,
+                    ridges: 1.0,
                     end: None,
                     wet: 0.0,
                     opacity: 0.97,
@@ -6822,6 +6862,7 @@ mod tests {
             alt_share: ALT_SHARE,
             tooth: 0.0,
             softness: None,
+            ridges: 1.0,
             end: None,
             wet: 0.0,
             opacity: 1.0,
@@ -7574,9 +7615,9 @@ mod tests {
         set.dry();
         let [w, h] = set.size();
         let mut copy = Painting::with_size(w, h, CREAM);
-        copy.keep_wet();
         copy.col.copy_from_slice(&set.col);
         copy.thick.copy_from_slice(&set.thick);
+        copy.keep_wet(); // the paint already on the canvas counts as set
         copy.strokes = set.strokes; // The native fixture's standalone touch takes its seed from the next stroke number.
         let scumble = Stroke { wet: 0.8, ..touch };
         set.stroke(&scumble, None);
@@ -7779,6 +7820,156 @@ mod tests {
         }
     }
 
+    fn impasto_disc(p: &mut Painting, ridges: f32) {
+        let mut seed = 0u32;
+        for dy in (-64..=64).step_by(8) {
+            for dx in (-64..=64).step_by(8) {
+                if dx * dx + dy * dy > 70 * 70 {
+                    continue;
+                }
+                let (x, y) = ((100 + dx) as f32, (100 + dy) as f32);
+                let angle: f32 = if seed.is_multiple_of(2) { 0.3 } else { -0.3 };
+                let (sx, sy) = (9.5 * angle.cos(), 9.5 * angle.sin());
+                let brush = Sweep { load: 4.0, ridges, ..Sweep::new(Tool::Filbert, Width::Even(16.0), rgb01(rgb(0xe9dcb6)), seed) };
+                for s in sweep_path(&[[x - sx, y - sy], [x + sx, y + sy]], &brush) {
+                    p.stroke(&s, None);
+                }
+                seed += 1;
+            }
+        }
+    }
+
+    #[test]
+    fn level_paint_is_smooth_and_still_stands_up() {
+        let _style = styled(Style::DEFAULT);
+        let disc = |ridges| {
+            let mut p = Painting::with_size(200, 200, CREAM);
+            impasto_disc(&mut p, ridges);
+            let mut heights = Vec::new();
+            for y in 45..155 {
+                for x in 45..155 {
+                    if (x as f32 + 0.5 - 100.0).powi(2) + (y as f32 + 0.5 - 100.0).powi(2) <= 55.0 * 55.0 {
+                        heights.push(f64::from(p.thick[y * 200 + x]));
+                    }
+                }
+            }
+            let mean = heights.iter().sum::<f64>() / heights.len() as f64;
+            let std = (heights.iter().map(|h| (h - mean).powi(2)).sum::<f64>() / heights.len() as f64).sqrt();
+            (std, mean)
+        };
+        // paintings-C13. The disc's interior std was 0.161041726239902 ridged and 0.000000002445994 level.
+        // Its mean was 1.065035184891600 ridged and 2.240000009511646 level. Require half the ridged mean.
+        let (ridged_std, ridged_mean) = disc(1.0);
+        let (std, mean) = disc(0.0);
+        assert!(std <= 0.080520864342948, "S1: level std {std}, ridged {ridged_std}");
+        assert!(mean >= 0.532517592445800, "S2: level mean {mean}, ridged {ridged_mean}");
+
+        let flat = |width, ridges| {
+            let mut p = Painting::with_size(200, 200, CREAM);
+            p.keep_coverage();
+            let brush = Sweep { load: 1.2, ridges, ..Sweep::new(Tool::Flat, Width::Even(width), rgb01(rgb(0xe9dcb6)), 7) };
+            for s in sweep_path(&[[20.0, 100.0], [180.0, 100.0]], &brush) {
+                p.stroke(&s, None);
+            }
+            let mut heights: Vec<_> = p.thick.iter().zip(p.coverage().unwrap()).filter_map(|(&h, &a)| (a > 0.0).then_some(h)).collect();
+            f64::from(lift_percentile(&mut heights, 0.95))
+        };
+        // Ridged p95 at 8 and 48 px was 0.324338644742966 and 1.178886532783508 (ratio 3.634739652185946).
+        // Level p95 was 0.672000050544739 at both widths (ratio 1). The bar is halfway between the ratios.
+        let ridged_ratio = flat(48.0, 1.0) / flat(8.0, 1.0);
+        let ratio = flat(48.0, 0.0) / flat(8.0, 0.0);
+        assert!(ratio <= 2.317369826092973, "W-level: level p95 ratio {ratio}, ridged {ridged_ratio}");
+    }
+
+    fn thin_over_impasto(p: &mut Painting, ridges: f32, dry: bool, opacity: f32) {
+        p.body = 0.9;
+        for i in 0..8 {
+            let y = (30 + 20 * i) as f32;
+            let brush = Sweep { load: 4.0, ridges, ..Sweep::new(Tool::Flat, Width::Even(30.0), rgb01(rgb(0xe9dcb6)), 1 + i) };
+            for s in sweep_path(&[[20.0, y], [280.0, y]], &brush) {
+                p.stroke(&s, None);
+            }
+        }
+        if dry {
+            p.dry();
+        }
+        for i in 0..8 {
+            let y = (10 + 25 * i) as f32;
+            let brush = Sweep { load: 0.3, opacity, ..Sweep::new(Tool::Flat, Width::Even(40.0), rgb01(rgb(0x7a5a30)), 100 + i) };
+            for s in sweep_path(&[[150.0, y], [290.0, y]], &brush) {
+                p.stroke(&s, None);
+            }
+        }
+    }
+
+    #[test]
+    fn dried_impasto_stands_under_thin_paint_and_open_paint_levels() {
+        let _style = styled(Style::DEFAULT);
+        let p90 = |dry, opacity| {
+            let mut p = Painting::with_size(300, 200, rgb01(rgb(0x8a7a62)));
+            p.keep_wet();
+            thin_over_impasto(&mut p, 1.0, dry, opacity);
+            let mut heights: Vec<_> = (20..180).flat_map(|y| &p.thick[y * 300 + 170..y * 300 + 270]).copied().collect();
+            f64::from(lift_percentile(&mut heights, 0.9))
+        };
+        // paintings-C13. Under opaque paint, replacing gave p90 0.250746279954910 and keeping the set paint
+        // 1.901028037071228 with dry(); without dry() the impasto is still open and is replaced: 0.250746279954910.
+        // Under the veil on dry paint, replacing gave 1.380701065063477 and keeping the set paint 1.901028037071228.
+        let dry = p90(true, 1.0);
+        assert!(dry >= 1.075887158513069, "A: p90 under opaque paint on dry impasto {dry}");
+        let wet = p90(false, 1.0);
+        assert!(wet <= 1.075887158513069, "A-wet: p90 under opaque paint on open impasto {wet}");
+        let veil = p90(true, 0.25);
+        assert!(veil >= 1.640864551067352, "A-veil: p90 under the veil on dry impasto {veil}");
+    }
+
+    #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+    #[test]
+    fn level_and_accumulating_thickness_match_on_the_gpu() {
+        if !test_gpu() {
+            return;
+        }
+        let _style = styled(Style::DEFAULT);
+        for overpaint in [false, true] {
+            let (mut cpu, mut gpu) = (Painting::new(), bare());
+            for p in [&mut cpu, &mut gpu] {
+                impasto_disc(p, 0.0);
+                if overpaint {
+                    // level impasto: ridged load-4 flats already differ between the backends on main (7d160b2:
+                    // 1742 thickness values by more than 1e-3, the worst 0.74 at the stroke's side), not this change
+                    thin_over_impasto(p, 0.0, true, 1.0);
+                }
+            }
+            let mut gpu = done(gpu);
+            // The frame parity tolerance is in 8-bit levels. Body 0 reads the colour alone, then lighting the
+            // actual body reads its thickness too. Neither canvas tracks wet paint, so dry() between passes is inert.
+            for body in [0.0, cpu.body] {
+                cpu.body = body;
+                gpu.body = body;
+                let (a, b) = (cpu.lit(), gpu.lit());
+                let differences = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b));
+                let diff = differences.clone().filter(|&d| d > 0).count();
+                let big = differences.filter(|&d| d > 5).count();
+                assert!(diff * 10_000 <= a.len() && big * 100_000 <= a.len(), "overpaint {overpaint}, body {body}: {diff} values differ, {big} by more than 5");
+            }
+        }
+    }
+
+    #[test]
+    fn ridges_one_lays_as_before() {
+        let _style = styled(Style::DEFAULT);
+        let brush = Sweep::new(Tool::Filbert, Width::Even(16.0), rgb01(rgb(0xe9dcb6)), 7);
+        assert_eq!(brush.ridges, 1.0);
+        let mut default = Painting::with_size(200, 200, CREAM);
+        let mut explicit = Painting::with_size(200, 200, CREAM);
+        for s in sweep_path(&[[20.0, 90.0], [100.0, 100.0], [180.0, 90.0]], &brush) {
+            default.stroke(&s, None);
+            explicit.stroke(&Stroke { ridges: 1.0, ..s }, None);
+        }
+        assert_eq!(bytemuck::cast_slice::<_, u8>(&default.col), bytemuck::cast_slice::<_, u8>(&explicit.col));
+        assert_eq!(bytemuck::cast_slice::<_, u8>(&default.thick), bytemuck::cast_slice::<_, u8>(&explicit.thick));
+    }
+
     /// A knife slab 40 px wide from x 800 to 1000 along row 540, with `end`, on the bare canvas (on the GPU with
     /// `OIL_TEST_BACKEND=gpu`): the painting, and in each row 526..554 the first column from 760 where the slab's
     /// colour covers half the ground.
@@ -7825,7 +8016,8 @@ mod tests {
         p.rec = Some(Box::new(gpu::Recorder::new(p.col.clone())));
         let sweep = Sweep::new(Tool::Flat, Width::Even(18.0), [0.5; 3], 1);
         let ordinary = sweep_path(&[[4.0, 24.0], [92.0, 24.0]], &sweep)[0];
-        let reason = "a stroke uses wet, tooth or alt_share, which the GPU does not lay yet: paint this canvas on the CPU";
+        let reason =
+            "a stroke uses wet, tooth or alt_share, or the canvas keeps its paint wet (keep_wet), which the GPU does not lay yet: paint this canvas on the CPU";
         let before = p.recorded_strokes();
         for s in [Stroke { tooth: 0.3, ..ordinary }, Stroke { wet: 0.6, ..ordinary }, Stroke { alt_share: 0.5, ..ordinary }] {
             p.stroke(&s, None);
@@ -7838,6 +8030,13 @@ mod tests {
         assert_eq!(rec.refused.as_deref(), Some(reason));
         #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
         assert_eq!(pollster::block_on(gpu::render_async(rec)).unwrap_err(), reason);
+
+        p.rec = Some(Box::new(gpu::Recorder::new(p.col.clone())));
+        p.keep_wet();
+        let before = p.recorded_strokes();
+        p.stroke(&ordinary, None);
+        assert_eq!(p.recorded_strokes(), before);
+        assert_eq!(p.rec.as_ref().unwrap().refused.as_deref(), Some(reason));
     }
 
     #[test]

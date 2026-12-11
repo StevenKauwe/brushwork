@@ -38,7 +38,7 @@ All fields in a named brush are optional. A stroke or generator may name one wit
 | Brush field | Type and meaning | Default and range |
 | --- | --- | --- |
 | `tool` | One of `flat`, `filbert`, `round`, `knife` | Required on the resolved brush |
-| `load` | Amount of paint carried | 1, from 0 to 4 |
+| `load` | Amount of paint carried: its thickness. With `ridges` 1 the brush's relief scales with its width, × clamp(width / 40, 0.3, 1.5); level paint (`ridges` 0) stands 0.56 × load whatever the width | 1, from 0 to 4 |
 | `opacity` | Opacity of the deposited paint | 1, from 0 to 1 |
 | `pickup` | Strength of the carried pigment in the stroke | 0, from 0 to 2 |
 | `wet` | Fraction of open paint worked into the brush's paint | 0, from 0 to 1 |
@@ -47,6 +47,7 @@ All fields in a named brush are optional. A stroke or generator may name one wit
 | `bend` | Curvature within each piece | 0, from −2 to 2. Scatter can sample a range |
 | `end` | Knife only: cut both ends straight at this many degrees from square across the stroke, parallel to each other and as soft as the sides | The knife's own rounded, slanted ends. From −60 to 60; 0 is square. Any other tool refuses it |
 | `softness` | Width in pixels over which each side of the stroke fades in, inside its width | The tool's own margin (flat 1.2 + 0.03 × width, filbert 2.2 + 0.03 × width, round 0.55 + 0.14 × width up to 1.4, knife 0.8). Greater than 0, at most 600 |
+| `ridges` | How much of the brush's own relief the paint keeps: bristle ridges, side lips and the paint thinning toward the lift (1), or the same paint laid level as a smooth raised body (0) | 1, from 0 to 1 |
 
 A region has required `points`, an array of 3 through 4096 `[x,y]` number pairs, optional `feather`, a nonnegative distance in pixels (default 0), and optional `smooth`, a boolean (default false). The last vertex connects to the first. A region reference accepts its name or the inline object.
 
