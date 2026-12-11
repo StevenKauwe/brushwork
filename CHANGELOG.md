@@ -4,6 +4,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
@@ -40,6 +41,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   A cast form has a light edge where it faces the light and reflected light round its shadow side. A light's strokes
   (a moon) keep one calm direction. A big plane's edge is lost in stretches where it meets paint close to it in
   value. The photo painters are byte-identical.
+- **Oil pixel changes (films):** A frame's colour follows its light. Cast shadows are glazed in the ambient light's
+  hue (cool under a blue sky, violet at sunset) even with a neutral grey shadow pigment. A cast form turns in
+  temperature: its lit side towards the key light's hue, its shadow side towards the ambient's, at the paint's own
+  value, while darks and small, distant forms keep their colour. A frame's strokes break their colour from stroke to stroke more boldly. The
+  photo painters are byte-identical.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**

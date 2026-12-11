@@ -110,7 +110,12 @@ fn json_error(input: &str, error: serde_json::Error, root: &str) -> Error {
     loop {
         if fragment.trim_start().starts_with('{') {
             let Ok(fields) = serde_json::from_str::<BTreeMap<String, &RawValue>>(fragment) else { break };
-            let Some((field, child)) = fields.into_iter().find(|(_, raw)| contains(raw)) else { break };
+            // A type check can reject a value on peek, with its column still on the preceding colon or whitespace.
+            let Some((field, child)) =
+                fields.into_iter().find(|(_, raw)| contains(raw) || (message.starts_with("invalid type: ") && at + 1 == raw.get().as_ptr() as usize))
+            else {
+                break;
+            };
             path.push('.');
             path.push_str(&field);
             fragment = child.get();
@@ -344,10 +349,39 @@ pub(crate) struct Scatter {
     pub aspect: [f32; 2],
     #[serde(default = "one")]
     pub density: f32,
+    #[serde(default, deserialize_with = "clump", skip_serializing_if = "Option::is_none")]
+    pub clump: Option<Clump>,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub size_bias: f32,
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Clump {
+    pub size: f32,
+    pub amount: f32,
+}
+
+fn clump<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Clump>, D::Error> {
+    struct ClumpObject;
+    impl<'de> de::Visitor<'de> for ClumpObject {
+        type Value = Clump;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a clump object")
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Clump, A::Error> {
+            Clump::deserialize(de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    deserializer.deserialize_map(ClumpObject).map(Some)
+}
+
 fn aspect() -> [f32; 2] {
     [1., 2.]
 }
 fn one() -> f32 {
     1.
+}
+fn is_one(value: &f32) -> bool {
+    *value == 1.
 }

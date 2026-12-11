@@ -9,6 +9,12 @@ fn invalid(v: &Value, path: &str) {
     assert!(error.starts_with(&format!("{path}:")), "expected {path}, got {error}");
 }
 
+fn invalid_scatter(key: &str, value: Value, field_path: &str) {
+    let mut p = example();
+    p["passes"][1]["items"][0]["scatter"][key] = value;
+    invalid(&p, &format!("passes[1].items[0].scatter.{field_path}"));
+}
+
 #[test]
 fn unknown_fields_name_their_object_and_key() {
     for (pointer, path) in [
@@ -167,6 +173,51 @@ fn generation_and_width_limits() {
     let mut p = example();
     p["passes"][0]["items"][0]["fill"]["flow"] = json!([[0, 0, 45]]);
     invalid(&p, "passes[0].items[0].fill.flow");
+}
+
+#[test]
+fn clump_size_must_be_positive() {
+    invalid_scatter("clump", json!({"size":0,"amount":0}), "clump.size");
+}
+
+#[test]
+fn clump_size_must_be_a_number() {
+    invalid_scatter("clump", json!({"size":"NaN","amount":1}), "clump.size");
+}
+
+#[test]
+fn clump_amount_must_be_at_most_one() {
+    invalid_scatter("clump", json!({"size":60,"amount":1.5}), "clump.amount");
+}
+
+#[test]
+fn clump_amount_rejects_an_array() {
+    invalid_scatter("clump", json!({"size":60,"amount":[]}), "clump.amount");
+}
+
+#[test]
+fn size_bias_must_be_positive() {
+    invalid_scatter("size_bias", json!(0), "size_bias");
+}
+
+#[test]
+fn size_bias_must_be_at_most_ten() {
+    invalid_scatter("size_bias", json!(11), "size_bias");
+}
+
+#[test]
+fn size_bias_rejects_an_object() {
+    invalid_scatter("size_bias", json!({}), "size_bias");
+}
+
+#[test]
+fn clump_rejects_unknown_keys() {
+    invalid_scatter("clump", json!({"size":60,"amount":1,"bogus":0}), "clump.bogus");
+}
+
+#[test]
+fn clump_requires_an_object() {
+    invalid_scatter("clump", json!([60, 1]), "clump");
 }
 
 #[test]
