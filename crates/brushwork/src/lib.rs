@@ -1419,6 +1419,8 @@ struct Light {
     /// The paint shadows are mixed down with: the palette's colour nearest the ambient light's, among its darks
     /// (or a deep mix of the ambient light's colour).
     pigment: [f32; 3],
+    /// The ambient light's colour (0-1): what a frame's cast shadows and the shadow sides of its forms turn towards.
+    ambient: [f32; 3],
 }
 /// A plain light from the upper left (what every frame had before lighting could be declared).
 const PLAIN_LIGHT: Lighting =
@@ -1451,6 +1453,7 @@ impl Light {
             strength: l.strength.clamp(0.0, 1.0) as f32,
             haze: l.haze.clamp(0.0, 1.0) as f32,
             pigment,
+            ambient,
         }
     }
     /// Towards the key light from `q`.
@@ -1486,10 +1489,15 @@ impl Light {
         let l = lum3(m).max(1e-4);
         m.map(|x| (x * target / l).clamp(0.0, 1.0))
     }
-    /// What a shadow glaze of `depth` does to paint that is there: `(pigment, mix, step)` for `shade_paint`.
+    /// What a shadow glaze of `depth` does to paint that is there: `(pigment, mix, step)` for `shade_paint`. A cast
+    /// shadow is glazed in the ambient light's hue at the shadow pigment's value, so it takes the colour of the light
+    /// that fills it: cool under a blue sky, violet at sunset. (When the palette's only dark was grey, the old 0.16
+    /// mix used that same grey whatever the ambient.)
     fn glaze_of(&self, depth: f32) -> ([f32; 3], f32, f32) {
         let depth = depth.clamp(0.0, 1.0);
-        (self.pigment, 0.16 * depth, depth * self.strength * 0.58)
+        let k = lum3(self.pigment) / lum3(self.ambient).max(1e-3);
+        let tint = self.ambient.map(|a| (a * k).clamp(0.0, 1.0));
+        (tint, 0.40 * depth, depth * self.strength * 0.58)
     }
 }
 
@@ -2234,6 +2242,19 @@ fn paint_form_band(
             let lifted = shifted(out, 1.0 + 0.6 * sc.l.strength, 6.0 * (key[0] - key[2]));
             let warm = shifted(out, 1.22, 0.8);
             out = std::array::from_fn(|i| out[i] + (lifted[i] - out[i]) * edge + (warm[i] - out[i]) * 0.7 * bounce);
+            // And it turns in temperature: its lit side towards the key light's hue, its shadow side towards the
+            // ambient light's, each scaled to the paint's own value within the RGB range. Darks keep their colour.
+            // (As per-channel factors, a sunset haystack's shadow side went pink and near-black boats electric blue.)
+            let v = lum3(out);
+            let at_value = |h: [f32; 3]| {
+                let k = v / lum3(h).max(1e-3);
+                h.map(|x| (x * k).clamp(0.0, 1.0))
+            };
+            let (key_hue, ambient_hue) = (at_value(sc.l.key), at_value(sc.l.ambient));
+            let side = (form_k * across).clamp(-1.0, 1.0);
+            let t = 0.45 * smooth(0.12, 0.35, v);
+            let (lit, shade) = (0.5 * t * smooth(0.0, -0.8, side), t * smooth(0.0, 0.8, side));
+            out = std::array::from_fn(|i| out[i] + (key_hue[i] - out[i]) * lit + (ambient_hue[i] - out[i]) * shade);
         }
         out
     };
@@ -2315,8 +2336,11 @@ fn paint_form_band(
         // a rectangle of another colour. The jumps used to be up to 0.06 in red and blue each way, which turned a
         // dull purple plane into a quilt of brown and blue blocks.) A light source's paint is clean and even.
         let even = 1.0 - 0.75 * mode.clean;
-        let k = 1.0 + (0.07 * field(0xB0) + 0.05 * (hf(id, 4) - 0.5) * (0.3 + 0.7 * lively)) * even;
-        let warm = (0.8 * field(0xB1) + 0.5 * (hf(id, 8) - 0.5) * (0.25 + 0.75 * lively)) * even;
+        // A frame breaks its colour more boldly, as Monet's water and skies do: 2.5 times as much, the warmth less in
+        // the darks (a red-blue swing on navy is a mauve patch).
+        let (broken, broken_warm) = if layered { (2.5, 2.5 * smooth(0.04, 0.35, lum3(col))) } else { (1.0, 1.0) };
+        let k = 1.0 + (0.07 * field(0xB0) + 0.05 * (hf(id, 4) - 0.5) * (0.3 + 0.7 * lively)) * even * broken;
+        let warm = (0.8 * field(0xB1) + 0.5 * (hf(id, 8) - 0.5) * (0.25 + 0.75 * lively)) * even * broken_warm;
         // which side of the form this stroke is on
         let lit_col = lit_at(q);
         // Wet into wet. Near its edge a stroke works in the wet paint it meets there: where the two colours are
@@ -2913,9 +2937,9 @@ fn axis_of(pts: &[[f32; 2]]) -> f32 {
 
 /// A cast shadow, the way a painter indicates one: not a patch of dark paint, but a glaze over what it falls on.
 /// `pts` is where it falls; `caster` (if known) what casts it. Its colour is derived from what it falls on and the
-/// scene's light: at every point the paint it falls on is taken down by its own shadow colour (`shade_paint`: a touch
-/// of the palette's shadow colour worked in, a value step as deep as the light is strong, `depth` 1 for a full
-/// shadow), so each colour under it stays itself, darker and cooler. (One glaze colour averaged over everything
+/// scene's light: at every point the paint it falls on is taken down by its own shadow colour (`shade_paint`: the
+/// ambient light's hue worked in, see `Light::glaze_of`, and a value step as deep as the light is strong, `depth` 1
+/// for a full shadow), so each colour under it stays itself, darker and in the colour of the light that fills it. (One glaze colour averaged over everything
 /// under it turned a cream belly blue where the shadow also covered the sky.) Its edge is crisp where it leaves the caster and softens with distance
 /// from it (the penumbra); `soft` (0 to 1) softens it all over (a form shadow's edges are lost).
 fn paint_cast_shadow(p: &mut Painting, pts: &[[f32; 2]], caster: Option<&[[f32; 2]]>, depth: f32, soft: f32, id: u32) {
@@ -6181,6 +6205,126 @@ mod tests {
         // On the Mac CPU, R is 0.048616310895 with reflected light and 0.020893707291 with form_k at zero (2.33x: the
         // form's turning already lifts its far rim a little); the threshold is halfway.
         assert!(r > 0.034755009093, "the shadow side catches too little reflected light at its contour: rim minus interior {r:.12}");
+    }
+
+    #[test]
+    fn a_cast_shadow_takes_the_ambient_lights_hue() {
+        fn shadow(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("ground");
+            r.paint("ground", &rect_pts(0.0, 0.0, WI as f64, HI as f64), wash(rgb(0xF2EEDC)));
+            r.boil("shadow");
+            r.paint("shadow", &ell_pts(960.0, 700.0, 300.0, 90.0, 32, 0.0), wash(rgb(0x1D1A1F)).role(Role::Shadow));
+        }
+        let film = Film::new("shadow", 1.0, vec![Shot::new(0.0, "shadow", shadow)], "/nonexistent/shadow/film");
+        let mean = |ambient| {
+            let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+            let _style = styled(Style { palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            let (mut sum, mut count) = (0.0, 0u32);
+            for y in -50..=50 {
+                for x in -220..=220 {
+                    if (f64::from(x) / 220.0).powi(2) + (f64::from(y) / 50.0).powi(2) <= 1.0 {
+                        let c = colour[(700 + y) as usize * WI + (960 + x) as usize];
+                        sum += f64::from(c[2]) - f64::from(c[0]);
+                        count += 1;
+                    }
+                }
+            }
+            sum / f64::from(count)
+        };
+        let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+        // On the Mac CPU, D was 0.170301283273652 with the ambient glaze and 0 with the old palette glaze.
+        assert!(d > 0.085150641636826, "changing the ambient shifted the cast shadow's mean blue minus red by only {d:.15}");
+    }
+
+    #[test]
+    fn a_form_turns_from_the_key_to_the_ambient() {
+        fn subject(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 260.0, 200.0, 32, 0.0), wash(rgb(0xC8A040)));
+        }
+        let film = Film::new("subject", 1.0, vec![Shot::new(0.0, "subject", subject)], "/nonexistent/subject/film");
+        let mean = |ambient| {
+            let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+            let _style = styled(Style { cast: &["subject"], palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            let mut sum = 0.0;
+            for y in 500..=580 {
+                for c in &colour[y * WI + 1100..=y * WI + 1180] {
+                    sum += f64::from(c[2]) - f64::from(c[0]);
+                }
+            }
+            sum / (81.0 * 81.0)
+        };
+        let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+        // On the Mac CPU, D was 0.434045991684456 with the temperature turn and 0 without it.
+        assert!(d > 0.217022995842228, "changing the ambient shifted the ochre form's mean blue minus red in shadow by only {d:.15}");
+    }
+
+    #[test]
+    fn a_dark_form_keeps_its_colour_in_shadow() {
+        fn subject<const COLOUR: u32>(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 260.0, 200.0, 32, 0.0), wash(rgb(COLOUR)));
+        }
+        for shot in [Shot::new(0.0, "near-black", subject::<0x1D1A1F>), Shot::new(0.0, "navy-grey", subject::<0x252E3B>)] {
+            let film = Film::new("subject", 1.0, vec![shot], "/nonexistent/subject/film");
+            let mean = |ambient| {
+                let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+                let _style =
+                    styled(Style { cast: &["subject"], palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+                if test_gpu() {
+                    set_backend(Backend::Gpu);
+                }
+                let colour = paint_frame_colour(&film, 0.0, 1);
+                let mut sum = 0.0;
+                for y in 500..=580 {
+                    for c in &colour[y * WI + 1100..=y * WI + 1180] {
+                        sum += f64::from(c[2]) - f64::from(c[0]);
+                    }
+                }
+                sum / (81.0 * 81.0)
+            };
+            let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+            // On the Mac CPU, near-black and navy-grey gave |D| of 0 and 0.016775470665907 with the guard,
+            // and 0.106356114763446 and 0.171782732912679 at t = 0.45. The bound is halfway between the closest pair.
+            assert!(d.abs() < 0.0615657927146765, "changing the ambient shifted the {} form's mean blue minus red in shadow by {d:.15}", shot.name);
+        }
+    }
+
+    #[test]
+    fn a_frame_breaks_its_colour_from_stroke_to_stroke() {
+        fn plane(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("plane");
+            r.paint("plane", &rect_pts(360.0, 600.0, 1200.0, 400.0), wash(rgb(0x6F7E91)));
+        }
+        let film = Film::new("plane", 1.0, vec![Shot::new(0.0, "plane", plane)], "/nonexistent/plane/film");
+        let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient: [60.0, 90.0, 255.0], haze: 0.2 };
+        let _style = styled(Style { palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+        }
+        let colour = paint_frame_colour(&film, 0.0, 1);
+        let (mut sum, mut sum_sq, mut count) = (0.0, 0.0, 0u32);
+        for y in (660..940).step_by(2) {
+            for x in (420..1500).step_by(2) {
+                let c = colour[y * WI + x];
+                let rb = f64::from(c[0]) - f64::from(c[2]);
+                sum += rb;
+                sum_sq += rb * rb;
+                count += 1;
+            }
+        }
+        let n = f64::from(count);
+        let s = (sum_sq / n - (sum / n).powi(2)).sqrt();
+        // On the Mac CPU, S was 0.031980279251079 with broken colour and 0.017771836789631 with both multipliers at 1.
+        assert!(s > 0.024876058020355, "the plane's red minus blue varied too little across its strokes, with standard deviation {s:.15}");
     }
 
     #[test]
