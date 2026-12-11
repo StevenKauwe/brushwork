@@ -137,6 +137,10 @@ scattered ones cannot.
   field's region round them (a polygon can wind round a hole through a slit). Crop each hole to the outer ring:
   regions are even-odd, so the part of a hole outside the outer ring is filled, not cut, and its touches hide under
   whatever is laid later.
+- A region traced with few points prints its corners: an 8-point ellipse fills as an octagon, and even 28 points show
+  as facets. For a round form (a jug, a bowl, a head, a boulder) give the region `"smooth": true`: it then covers the
+  smooth closed curve through its points, so 8 points on an ellipse are enough (within about 1 % of its radius). Keep
+  straight-sided regions, and any region that winds round a hole through a slit, unsmoothed.
 - A `fill` lays its rows on a straight lattice at its flow's average angle, and axis-aligned under a `field`. On a
   strongly curving flow (round a head) its rows can leave bare stripes even with `follow`: overlap two fills with
   different seeds, or split the area into patches of one angle each.

@@ -449,7 +449,7 @@ impl Layout<'_> {
         let clip = g.clip.unwrap_or(kept_edge).then_some(&region);
         let mut colors = GeneratorColors::new(g, names, path)?;
         let alt = g.alt.as_ref().map(|c| names.colors.color(c, &format!("{path}.alt"))).transpose()?;
-        let direction = Direction::new(g, &region.points, path)?;
+        let direction = Direction::new(g, &region.outline(), path)?;
         check_number(g.angle_jitter, g.angle_jitter >= 0., &format!("{path}.angle_jitter"), "angle_jitter must be nonnegative")?;
         let angle_jitter = f64::from(g.angle_jitter).to_radians();
 

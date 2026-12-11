@@ -1062,6 +1062,27 @@ fn softness_is_optional_inherited_and_changes_only_the_strokes_that_set_it() {
 }
 
 #[test]
+fn a_smooth_region_round_trips_and_paints_a_curve() {
+    // paintings-B21. `smooth` is written back only when set, survives expansion into each clipped stroke, and
+    // changes what an 8-point ellipse's fill covers.
+    let octagon: Vec<_> = (0..8).map(|i| (f64::from(i) * std::f64::consts::TAU / 8.).sin_cos()).map(|(s, c)| [48. + 40. * c, 32. + 24. * s]).collect();
+    let mut p = program(json!([{"fill":{"seed":5,"region":"jug","tool":"flat","spacing":4,"width":5,"length":10,"color":"#3a2a1a","clip":true}}]));
+    p["regions"]["jug"] = json!({"points": octagon});
+    let plain = read(&p);
+    assert!(!serde_json::to_string(&plain).unwrap().contains("smooth"));
+    p["regions"]["jug"]["smooth"] = json!(true);
+    let smooth = read(&p);
+    let laid = smooth.expand().unwrap().remove(0).strokes;
+    assert!(laid.iter().all(|s| s.clip.as_ref().is_some_and(|r| r.smooth)));
+    let expanded = serde_json::to_value(smooth.expanded_program()).unwrap();
+    assert_eq!(read(&expanded).expand().unwrap()[0].strokes, laid);
+    assert_eq!(render(&read(&expanded)).unwrap().rgb, render(&smooth).unwrap().rgb);
+    assert_ne!(render(&smooth).unwrap().rgb, render(&plain).unwrap().rgb);
+    p["regions"]["jug"]["smooth"] = json!(1);
+    assert!(Program::from_json(&p.to_string()).unwrap_err().to_string().starts_with("regions.jug"));
+}
+
+#[test]
 fn signed_cell_seeds_are_laid_in_hash_order() {
     let mut p = program(json!([scatter()]));
     p["regions"]["area"]["points"] = json!([[-8, -8], [16, -8], [16, 8], [-8, 8]]);

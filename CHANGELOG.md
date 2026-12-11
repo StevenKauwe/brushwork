@@ -4,6 +4,10 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: a region takes `smooth` (paintings-B21): it then covers the smooth closed curve (centripetal
+  Catmull-Rom) through its points instead of their polygon, so an 8-point ellipse fills as an ellipse, not an octagon.
+  Absent or false keeps the polygon, so existing programs expand and render byte for byte as before.
+  **Breaking for `brushwork_program::Region` literals**: add `smooth: false`.
 - `Stroke::softness`, `Sweep::softness` and brushwork-program's brush field `softness` (`Brush::softness`): the width in pixels over
   which a stroke's sides fade in (paintings-B22). None (the default) keeps the tool's own margin, so there are **no
   pixel changes** for strokes that do not set it; the GPU lays it too. **Breaking for `Stroke`, `Sweep` and
