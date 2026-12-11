@@ -4,13 +4,20 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
-- brushwork-program: `clump.coverage` sets the share of the canvas inside clumps (0.05-0.95; absent keeps today's half), so a scatter can gather into a few sparse patches.
-- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
+- brushwork-program: `clump.coverage` sets the share of the canvas inside clumps (0.05-0.95; absent keeps
+  today's half), so a scatter can gather into a few sparse patches.
+- impression: `sample` measures an area's mean colour, L* spread, colour clusters and a grid of cell means,
+  optionally against the same area of a second image as `compare` maps it.
+- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and
+  `size_bias` (more small touches than large).
 - brushwork-program: generators take a `field` (around, radial, or along or across the region's outline) and
   `follow` (strokes curve along it); `fill` takes `width_jitter` and `edge: "lost"` (strokes thin out across a
   feathered outline instead of being cut). Existing programs expand byte for byte as before.
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
+- `Style::stroke_scale` sets the brush size a film's frames are painted with (`Dynamics::stroke_scale`; 1, the default,
+  keeps the painter's own size, so there are **no oil pixel changes** for films that do not set it). **Breaking for
+  `Style { .. }` literals without `..Style::DEFAULT`**, as `ground` was: add `stroke_scale: 1.0` or `..Style::DEFAULT`.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
   pigment. `Painting::keep_wet()` tracks which paint is open, and `dry()` sets it. `tooth` lets dry brush and
   scumble catch ridges and canvas threads. `alt_share` sets how many bristles carry the second colour.
