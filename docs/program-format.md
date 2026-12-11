@@ -120,7 +120,7 @@ Channel 0 gives the stroke seed. For a random sample use `(h >> 8) / 16777216`, 
 
 ## Rendering and commands
 
-A pass with `dry` set dries all open paint before its first stroke. The renderer opens a wet session once, before laying paint, exactly when an expanded stroke has positive `wet`. A frame shows the lit canvas at a whole-stroke boundary.
+The renderer always calls `keep_wet` before laying paint. Overlapping pieces of one sweep cover each pixel once, including when the brush has zero `wet`, and so does a path that crosses itself: for two coats, lay two strokes. A pass with `dry` set dries all open paint before its first stroke. A frame shows the lit canvas at a whole-stroke boundary.
 
 In Rust, `Program::from_json` validates the document. `Program::expand` returns named passes of resolved brushstrokes, and `Program::expanded_program` gives their serializable program. `render` returns the final RGB buffer and counts. `render_with` also sends a frame after every pass, with `after_pass` set to its name. An optional positive interval requests another frame after each multiple of that many strokes, with `after_pass` set to `None`. If both coincide, the interval frame comes first. Each frame carries the cumulative `strokes_laid` and its own lit `rgb` bytes.
 

@@ -85,10 +85,41 @@ fn laying_the_expanded_strokes_matches_the_render() {
     painting.weave = 0.04;
     painting.varnish = 1.1;
     painting.body = 0.7;
+    // (the renderer's canvas keeps its paint open, so a translucent sweep's pieces cover once)
+    painting.keep_wet();
     let pieces: usize = p.expand().unwrap()[0].strokes.iter().map(|s| s.lay(&mut painting)).sum();
     let rendered = render(&p).unwrap();
     assert_eq!(pieces, rendered.pieces);
     assert_eq!(painting.lit(), rendered.rgb);
+}
+
+#[test]
+fn a_translucent_fill_has_no_joint() {
+    // One horizontal cell, with enough space to sample the same bristles on both sides of its joint.
+    let p = read(&program(json!([{"fill":{"seed":5,"region":"area","tool":"flat","color":"#16389b",
+        "length":96,"length_jitter":0,"spacing":64,"width":32,"opacity":0.6}}])));
+    let passes = p.expand().unwrap();
+    let [stroke] = passes[0].strokes.as_slice() else { panic!("expected one fill stroke") };
+    let [_, joint, _] = stroke.path.as_slice() else { panic!("expected a three-point sweep") };
+    let [x, y] = joint.map(|v| v.round() as usize);
+    let rendered = render(&p).unwrap();
+    let mean = |x: usize| {
+        let mut sum = [0u32; 3];
+        for row in y - 4..y + 4 {
+            for col in x - 1..=x + 1 {
+                let i = 3 * (row * rendered.width + col);
+                for (k, s) in sum.iter_mut().enumerate() {
+                    *s += u32::from(rendered.rgb[i + k]);
+                }
+            }
+        }
+        sum.map(|v| v as f32 / (8. * 3. * 255.))
+    };
+    let difference = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0., f32::max);
+    let (left, middle, right) = (mean(x - 12), mean(x), mean(x + 12));
+    let joint_difference = difference(middle, std::array::from_fn(|k| (left[k] + right[k]) / 2.));
+    let side_difference = difference(left, right);
+    assert!(joint_difference <= side_difference + 0.01, "at ({x}, {y}) joint difference {joint_difference:.6}, side difference {side_difference:.6}");
 }
 
 #[test]

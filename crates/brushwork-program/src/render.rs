@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Brushstroke, Error, ExpandedPass, Program, Region, StrokeWidth, region::Mask};
+use crate::{Brushstroke, Error, Program, Region, StrokeWidth, region::Mask};
 use brushwork::{Painting, Picked, Sweep, Width, sweep_path};
 
 #[derive(Debug)]
@@ -24,26 +24,22 @@ pub struct Frame {
     pub rgb: Vec<u8>,
 }
 
-pub(crate) fn needs_wet(passes: &[ExpandedPass]) -> bool {
-    passes.iter().flat_map(|p| &p.strokes).any(|s| s.brush.wet > 0.)
-}
-
-fn canvas(program: &Program, ground: [f32; 3], passes: &[ExpandedPass]) -> Painting {
+fn canvas(program: &Program, ground: [f32; 3]) -> Painting {
     let c = &program.canvas;
     let mut painting = Painting::with_size(c.width, c.height, ground);
     painting.weave = c.weave;
     painting.varnish = c.varnish;
     painting.body = c.body;
-    if needs_wet(passes) {
-        painting.keep_wet();
-    }
+    painting.keep_wet();
     painting
 }
 
 impl Brushstroke {
     /// Lay this stroke on `painting` as one sweep (the renderer lays each of a program's strokes this way), clipped
-    /// to its `clip` if it has one: the number of engine pieces laid. On a painting that records for the GPU only an
-    /// unclipped stroke can be laid (the engine needs a clip's mask handed over, which this cannot do).
+    /// to its `clip` if it has one: the number of engine pieces laid. The renderer's canvas keeps its paint open
+    /// (`Painting::keep_wet`); on one that does not, a translucent sweep's overlapping pieces lay their paint twice.
+    /// On a painting that records for the GPU only an unclipped stroke can be laid (the engine needs a clip's mask
+    /// handed over, which this cannot do).
     pub fn lay(&self, painting: &mut Painting) -> usize {
         let mask = self.clip.as_deref().map(|region| Mask::new(region, painting.size()));
         self.lay_masked(painting, mask.as_ref())
@@ -108,7 +104,7 @@ pub(crate) fn render_frames(
 ) -> Result<Rendered, Error> {
     let start = Instant::now();
     let (ground, passes) = program.resolve()?;
-    let mut painting = canvas(program, ground, &passes);
+    let mut painting = canvas(program, ground);
     let size = painting.size();
     let total = passes.iter().map(|p| p.strokes.len()).sum();
     let mut masks = HashMap::<&Region, Mask>::new();
@@ -150,17 +146,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_expanded_wet_strokes_open_the_canvas() {
-        let json = include_str!("../tests/fixtures/example.json");
+    fn every_program_keeps_its_paint_state() {
+        let json = r##"{
+            "format":"brushwork-program/1", "canvas":{"width":32,"height":32,"ground":"#ffffff"},
+            "passes":[{"name":"paint","items":[{"stroke":{"seed":1,"tool":"flat","path":[[4,16],[28,16]],"width":8,"color":"#333333"}}]}]
+        }"##;
         let p = Program::from_json(json).unwrap();
-        let (ground, mut passes) = p.resolve().unwrap();
-        assert!(canvas(&p, ground, &passes).open_paint().is_some());
-        render(&p).unwrap();
-        for pass in &mut passes {
-            for s in &mut pass.strokes {
-                s.brush.wet = 0.;
-            }
-        }
-        assert!(canvas(&p, ground, &passes).open_paint().is_none());
+        let (ground, passes) = p.resolve().unwrap();
+        assert_eq!(passes[0].strokes[0].brush.wet, 0.);
+        assert!(canvas(&p, ground).open_paint().is_some());
     }
 }

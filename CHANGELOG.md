@@ -12,6 +12,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   `Painting::body` sets how far paint stands up and how strongly its relief is lit, with the same default of 0.4.
   A wet sweep mixes every piece with the paint that was there before it began, so its overlapping pieces lay the
   same mixture and its joints do not show.
+- `tooth`: a dry brush meets an irregular canvas grain (fine tooth, coarser slubs, rougher and smoother patches)
+  instead of the lit weave's regular grid, so it breaks into ragged flecks rather than a dotted halftone (pixel changes
+  only for strokes with tooth).
+- With `keep_wet`, a sweep's overlapping pieces cover a pixel once, so a sweep below full opacity shows no joints;
+  brushwork-program always keeps it (pixel changes only for canvases that keep wet paint).
 - `brushwork-kit::marks`: dependency-free, renderer-neutral plans for lightweight bristle strokes, progressive
   dabs, curved dab/flick stamps and rimmed spatter. Callers provide paths, packed RGB colours and light/dark mixing
   targets; no product palettes, events, timing, animation physics or renderer dependencies are included.
