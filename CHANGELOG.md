@@ -29,6 +29,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**
+- `paint_frame_revealed` / `paint_frame_async_revealed` show a frame as it is painted, in even steps through its
+  shapes. The canvas page shows its painting being painted. **No pixel changes** to finished frames.
 
 ## Known, for 0.7
 

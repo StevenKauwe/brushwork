@@ -137,6 +137,7 @@ impl App {
         msg.push(&JsValue::from_str(if self.force_cpu { "cpu" } else { "auto" }));
         msg.push(&JsValue::from_f64(self.light.preset as f64));
         msg.push(&JsValue::from_f64(self.light.from as f64));
+        msg.push(&JsValue::from_f64(4.0));
         let _ = self.worker.post_message(&msg);
         self.status("Painting…", Some(0.0));
         self.show();
@@ -236,7 +237,7 @@ pub fn app_start() -> Result<(), JsValue> {
         force_cpu,
     }));
 
-    // the worker: progress, then the painting
+    // the worker sends progress and painted steps, then the finished painting
     {
         let app1 = app.clone();
         let cb = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
@@ -247,7 +248,8 @@ pub fn app_start() -> Result<(), JsValue> {
                 return;
             }
             let msg = js_sys::Array::from(&data);
-            if msg.get(0).as_string().as_deref() == Some("error") {
+            let tag = msg.get(0).as_string();
+            if tag.as_deref() == Some("error") {
                 a.busy = false;
                 a.status(&msg.get(1).as_string().unwrap_or_else(|| "Painter failed to start".into()), None);
                 a.show();
@@ -255,10 +257,21 @@ pub fn app_start() -> Result<(), JsValue> {
                 return;
             }
             // the worker found (or lost) the GPU: ["backend", kind, detail]
-            if msg.get(0).as_string().as_deref() == Some("backend") {
+            if tag.as_deref() == Some("backend") {
                 let kind = msg.get(1).as_string().unwrap_or_default();
                 let shown = if a.force_cpu { "cpu" } else { kind.as_str() };
                 a.backend_label(shown, &msg.get(2).as_string().unwrap_or_default());
+                return;
+            }
+            if tag.as_deref() == Some("step") {
+                let k = msg.get(2).as_f64().unwrap_or(0.0);
+                let steps = msg.get(3).as_f64().unwrap_or(1.0);
+                if a.drawing.is_none()
+                    && let Ok(img) = ImageData::new_with_js_u8_clamped_array_and_sh(msg.get(1).unchecked_ref(), a.w as u32, a.h as u32)
+                {
+                    let _ = a.ctx.put_image_data(&img, 0.0, 0.0);
+                }
+                a.status(&format!("Painting… step {k} of {steps}"), Some(k / steps));
                 return;
             }
             let px = js_sys::Uint8ClampedArray::new(&msg.get(0)).to_vec();

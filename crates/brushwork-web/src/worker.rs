@@ -1,5 +1,6 @@
-//! The painting worker: receives `[shapes: Float32Array, seed, width, height, backend]`, paints with brushwork, and
-//! posts back progress (a number from 0 to 1) and then `[pixels: Uint8ClampedArray (RGBA), milliseconds, backend]`.
+//! The painting worker receives `[shapes: Float32Array, seed, width, height, backend, light, from, steps]`.
+//! It posts progress (a number from 0 to 1) and `["step", pixels, k, steps]` as it paints, then
+//! `[pixels, milliseconds, backend]`. Each set of pixels is the region's RGBA in a `Uint8ClampedArray`.
 //!
 //! Where the strokes are laid: on the GPU when the browser offers WebGPU with a real adapter, otherwise on the CPU.
 //! The worker finds out once, as it starts, and tells the page with a message `["backend", kind, detail]` (`kind`
@@ -59,6 +60,22 @@ pub fn paint(shapes: Vec<scene::Shape>, light: scene::Light, seed: u32, w: usize
     rgba(&brushwork::paint_frame_in(&film, 0.0, seed, [0, 0], size))
 }
 
+/// [`paint`] with the region's RGBA shown after each intermediate step through the shapes.
+pub fn paint_revealed(
+    shapes: Vec<scene::Shape>,
+    light: scene::Light,
+    seed: u32,
+    w: usize,
+    h: usize,
+    steps: usize,
+    reveal: &mut dyn FnMut(usize, &[u8]),
+) -> Vec<u8> {
+    brushwork::set_style(scene::STYLE);
+    let film = scene::film(shapes, light, w as f64);
+    let size = [w.min(brushwork::WI), h.min(brushwork::HI)];
+    rgba(&brushwork::paint_frame_revealed(&film, 0.0, seed, [0, 0], size, steps, &mut |k, rgb| reveal(k, &rgba(rgb))))
+}
+
 /// One paint request from the page.
 struct Request {
     shapes: Vec<scene::Shape>,
@@ -68,6 +85,7 @@ struct Request {
     /// the page asked for the CPU
     cpu: bool,
     light: scene::Light,
+    steps: usize,
 }
 
 impl Request {
@@ -80,6 +98,7 @@ impl Request {
             h: msg.get(3).as_f64().unwrap_or(576.0) as usize,
             cpu: msg.get(4).as_string().is_some_and(|b| b == "cpu"),
             light: scene::Light { preset: msg.get(5).as_f64().unwrap_or(0.0) as usize, from: msg.get(6).as_f64().unwrap_or(0.0) as usize },
+            steps: msg.get(7).as_f64().unwrap_or(1.0) as usize,
         }
     }
 }
@@ -135,12 +154,20 @@ async fn look_for_gpu() {
 /// Paint one request, on the GPU if there is one and it was not declined: the pixels and the backend that laid them.
 #[cfg(target_arch = "wasm32")]
 async fn paint_request(r: Request) -> (Vec<u8>, &'static str) {
+    let mut reveal = |k: usize, pixels: &[u8]| {
+        let msg = js_sys::Array::new();
+        msg.push(&JsValue::from_str("step"));
+        msg.push(&js_sys::Uint8ClampedArray::from(pixels));
+        msg.push(&JsValue::from_f64(k as f64));
+        msg.push(&JsValue::from_f64(r.steps as f64));
+        post(&msg);
+    };
     if GPU.with(Cell::get) == Gpu::Ready && !r.cpu {
         brushwork::set_style(scene::STYLE);
         brushwork::set_backend(brushwork::Backend::Gpu);
         let film = scene::film(r.shapes.clone(), r.light, r.w as f64);
         let size = [r.w.min(brushwork::WI), r.h.min(brushwork::HI)];
-        match brushwork::paint_frame_async_in(&film, 0.0, r.seed, [0, 0], size).await {
+        match brushwork::paint_frame_async_revealed(&film, 0.0, r.seed, [0, 0], size, r.steps, &mut |k, rgb| reveal(k, &rgba(rgb))).await {
             Ok(rgb) => return (rgba(&rgb), "gpu"),
             Err(why) => {
                 let fails = FAILS.with(|f| f.replace(f.get() + 1)) + 1;
@@ -151,7 +178,7 @@ async fn paint_request(r: Request) -> (Vec<u8>, &'static str) {
         }
     }
     brushwork::set_backend(brushwork::Backend::Cpu);
-    (paint(r.shapes, r.light, r.seed, r.w, r.h), "cpu")
+    (paint_revealed(r.shapes, r.light, r.seed, r.w, r.h, r.steps, &mut reveal), "cpu")
 }
 
 /// Work through the queued requests, one at a time (looking for the GPU first, if that is still to be done).
@@ -201,6 +228,23 @@ pub fn worker_start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_gets_rgba_at_each_step_and_the_finished_painting() {
+        let (w, h) = (768, 432);
+        let shapes = scene::sample(w as f64, h as f64);
+        let light = scene::Light::default();
+        let expected = paint(shapes.clone(), light, 1, w, h);
+        let mut seen = 0;
+        let page = paint_revealed(shapes, light, 1, w, h, 4, &mut |k, pixels| {
+            seen += 1;
+            assert_eq!(k, seen);
+            assert_eq!(pixels.len(), w * h * 4);
+            assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        });
+        assert_eq!(seen, 3);
+        assert!(page == expected, "the finished RGBA differs from paint's");
+    }
 
     #[test]
     fn the_page_gets_the_region_of_the_whole_frame() {
