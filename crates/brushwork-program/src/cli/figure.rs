@@ -18,6 +18,7 @@ struct Options<'a> {
     crop: Option<[u32; 4]>,
     zoom: Option<u32>,
     painted: Option<&'a Path>,
+    drawn: Option<&'a Path>,
 }
 
 fn crop(text: &OsString, [w, h]: [u32; 2]) -> Result<[u32; 4], Error> {
@@ -44,6 +45,7 @@ fn options<'a>(args: &'a [OsString], size: [u32; 2]) -> Result<Options<'a>, Box<
             Some("--crop") if opts.crop.is_none() => opts.crop = Some(crop(value, size)?),
             Some("--zoom") if opts.zoom.is_none() => opts.zoom = Some(positive(value, "--zoom")?.try_into()?),
             Some("--painted") if opts.painted.is_none() => opts.painted = Some(Path::new(value)),
+            Some("--drawn") if opts.drawn.is_none() => opts.drawn = Some(Path::new(value)),
             _ => return Err(USAGE.into()),
         }
     }
@@ -83,7 +85,44 @@ fn painted_l(image: &RgbImage, construction: &Construction<'_>) -> BTreeMap<Stri
     means
 }
 
-fn summary(report: &FigureReport, painted: Option<&BTreeMap<String, f64>>) {
+/// Where a painting puts a landmark against where the construction says it is.
+#[derive(serde::Serialize)]
+pub(super) struct Drawn {
+    pub name: String,
+    pub drawn: [f64; 2],
+    pub construction: [f64; 2],
+    pub error: [f64; 2],
+    pub distance: f64,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct Drawing {
+    pub rms: f64,
+    pub landmarks: Vec<Drawn>,
+}
+
+// `--drawn` reads {figure: {landmark: [x,y]}}: points placed on the painting being checked.
+fn drawing(path: &Path, reports: &[FigureReport]) -> Result<BTreeMap<String, Drawing>, Box<dyn std::error::Error>> {
+    let placed: BTreeMap<String, BTreeMap<String, [f64; 2]>> = serde_json::from_str(&std::fs::read_to_string(path)?).map_err(|e| Error::at("--drawn", e))?;
+    let mut out = BTreeMap::new();
+    for (figure, points) in placed {
+        let report = reports.iter().find(|r| r.name == figure).ok_or_else(|| Error::at(&format!("--drawn.{figure}"), "unknown figure"))?;
+        let mut landmarks = Vec::new();
+        for (name, drawn) in points {
+            let at = report.landmarks.iter().find(|l| l.name == name).ok_or_else(|| Error::at(&format!("--drawn.{figure}.{name}"), "unknown landmark"))?.at;
+            let error = [drawn[0] - at[0], drawn[1] - at[1]];
+            landmarks.push(Drawn { name, drawn, construction: at, error, distance: error[0].hypot(error[1]) });
+        }
+        if landmarks.is_empty() {
+            continue;
+        }
+        let rms = (landmarks.iter().map(|l| l.distance * l.distance).sum::<f64>() / landmarks.len() as f64).sqrt();
+        out.insert(figure, Drawing { rms, landmarks });
+    }
+    Ok(out)
+}
+
+fn summary(report: &FigureReport, painted: Option<&BTreeMap<String, f64>>, drawing: Option<&Drawing>) {
     println!("{} ({})", report.name, report.canon);
     for (joint, [yaw, pitch, roll]) in &report.pose {
         println!("  {joint}  yaw {yaw:.2}  pitch {pitch:.2}  roll {roll:.2}");
@@ -92,6 +131,12 @@ fn summary(report: &FigureReport, painted: Option<&BTreeMap<String, f64>>) {
         println!("  fit rms {:.3} px", fit.rms);
         for point in &fit.landmarks {
             println!("    {}  residual [{:.3}, {:.3}] px", point.name, point.residual[0], point.residual[1]);
+        }
+    }
+    if let Some(drawing) = drawing {
+        println!("  drawing rms {:.1} px", drawing.rms);
+        for point in &drawing.landmarks {
+            println!("    {}  drawn {:.1} px off the construction [{:.1}, {:.1}]", point.name, point.distance, point.error[0], point.error[1]);
         }
     }
     let value = |l: Option<f64>| l.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into());
@@ -107,6 +152,7 @@ pub(super) fn run(program: &Program, args: &[OsString]) -> CliResult {
     let construction = Construction::new(program)?;
     let reports = &construction.reports;
     let painted = opts.painted.map(|p| canvas_image(p, size, "--painted").map(|img| painted_l(&img, &construction))).transpose()?;
+    let drawn = opts.drawn.map(|p| drawing(p, reports)).transpose()?.unwrap_or_default();
     if let Some(out) = opts.sheet {
         let image = match opts.under {
             Some(p) => canvas_image(p, size, "--under")?,
@@ -115,23 +161,24 @@ pub(super) fn run(program: &Program, args: &[OsString]) -> CliResult {
                 RgbImage::from_pixel(size[0], size[1], image::Rgb(bytes(ground)))
             }
         };
-        figure_sheet::draw(out, image, opts.crop.unwrap_or([0, 0, size[0], size[1]]), opts.zoom.unwrap_or(2), reports, painted.as_ref())?;
+        figure_sheet::draw(out, image, opts.crop.unwrap_or([0, 0, size[0], size[1]]), opts.zoom.unwrap_or(2), reports, painted.as_ref(), &drawn)?;
     }
     if opts.json {
-        if let Some(values) = &painted {
-            let mut json = serde_json::to_value(reports)?;
-            for (i, r) in reports.iter().enumerate() {
+        let mut json = serde_json::to_value(reports)?;
+        for (i, r) in reports.iter().enumerate() {
+            if let Some(values) = &painted {
                 for (j, f) in r.faces.iter().enumerate() {
                     json[i]["faces"][j]["painted_l"] = serde_json::to_value(values.get(&f.region))?;
                 }
             }
-            println!("{}", serde_json::to_string_pretty(&json)?);
-        } else {
-            println!("{}", serde_json::to_string_pretty(reports)?);
+            if let Some(d) = drawn.get(&r.name) {
+                json[i]["drawing"] = serde_json::to_value(d)?;
+            }
         }
+        println!("{}", serde_json::to_string_pretty(&json)?);
     } else {
         for report in reports {
-            summary(report, painted.as_ref());
+            summary(report, painted.as_ref(), drawn.get(&report.name));
         }
     }
     Ok(())

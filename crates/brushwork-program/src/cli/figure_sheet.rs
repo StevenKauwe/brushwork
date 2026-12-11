@@ -80,6 +80,7 @@ pub(super) fn draw(
     zoom: u32,
     reports: &[FigureReport],
     painted: Option<&BTreeMap<String, f64>>,
+    drawn: &BTreeMap<String, super::figure::Drawing>,
 ) -> CliResult {
     let (w, h) = (x1 - x0, y1 - y0);
     let (width, height) = (w.checked_mul(zoom).ok_or("sheet width is too large")?, h.checked_mul(zoom).ok_or("sheet height is too large")?);
@@ -122,6 +123,13 @@ pub(super) fn draw(
             sheet.line([x - 6., y], [x + 6., y], 2., [0, 255, 255], 1.);
             sheet.line([x, y - 6.], [x, y + 6.], 2., [0, 255, 255], 1.);
         }
+    }
+    // Drawing check: an orange cross where the painting puts a landmark, joined to the construction's point.
+    for point in drawn.values().flat_map(|d| &d.landmarks) {
+        let [x, y] = sheet.screen(point.drawn);
+        sheet.line([x, y], sheet.screen(point.construction), 2., [255, 140, 0], 1.);
+        sheet.line([x - 6., y - 6.], [x + 6., y + 6.], 2., [255, 140, 0], 1.);
+        sheet.line([x - 6., y + 6.], [x + 6., y - 6.], 2., [255, 140, 0], 1.);
     }
     if let Some(painted) = painted {
         for face in faces {
