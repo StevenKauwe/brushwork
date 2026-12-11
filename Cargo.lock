@@ -405,6 +405,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "impression"
+version = "0.6.2"
+dependencies = [
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
