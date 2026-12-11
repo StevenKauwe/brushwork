@@ -69,7 +69,11 @@ Every supplied width must be greater than 0 and at most 1200 px, including point
 
 ## Generators
 
-Both generators require an unsigned 32-bit `seed` and a named or inline `region` and take the same brush settings as a stroke. Supply exactly one of `color` or `colors`. The latter is a nonempty array of `[colour, weight]` pairs with positive numeric weights. Each kept cell picks one colour in proportion to those weights. The optional `alt` colour applies to the `alt_share` fraction of each stroke's bristles and defaults to that stroke's main colour.
+Both generators require an unsigned 32-bit `seed` and a named or inline `region` and take the same brush settings as a stroke. Supply exactly one of `color`, `colors` and `colors_by`. A `color` applies to every touch. A `colors` list is a nonempty array of `[colour, weight]` pairs with positive finite weights. Each kept cell picks one colour in proportion to those weights. The optional `alt` colour applies to the `alt_share` fraction of each stroke's bristles and defaults to that stroke's main colour.
+
+`colors_by` varies the pick across the region. It takes a positive finite `reach` in pixels and a nonempty array of `places`. Each place has a finite canvas position `at: [x,y]` and its own `colors` list. Choose a reach about equal to the spacing between places so neighbouring places blend.
+
+At the jittered stroke centre, let `dᵢ²` be the squared distance to place i. Compute `sᵢ = exp(−(dᵢ² − min d²) / reach²)` so the nearest place has weight 1 even far from all the places. The probability of an entry is `(sᵢ / Σs) × (entry weight / sum of weights at place i)`. Concatenate the lists in document order, keeping repeated colours in their original positions. Multiply `unit(7)` by the actual total weight and pick the first entry whose cumulative weight exceeds that value. With one place this gives exactly the same strokes as its `colors` list.
 
 A numeric `angle`, a nonempty `flow` array of `[x,y,angle]` anchors, and a `field` object are mutually exclusive direction sources. The default angle is 0. For flow, double the anchor angles, average their unit vectors with weights equal to inverse squared distance, then halve the angle of the sum. At an anchor position only the coincident anchors contribute. Doubling makes a stroke axis at 179 degrees close to one at 1 degree.
 
@@ -145,7 +149,7 @@ b = mix(a XOR (j × 0x85EBCA6B))
 h = mix(b XOR (k × 0xC2B2AE35))
 ```
 
-Channel 0 gives the stroke seed. For a random sample use `unit(k) = (h >> 8) / 16777216`, in [0,1), and `signed(k) = 2 × unit(k) − 1`. Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length, 5 for wobble, 30 for width jitter and 31 for lost-edge retention. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Its clump octaves use channels 21 and 22, indexed by lattice corner with `seed XOR 0x6C756D70`. Channel 7 picks a colour. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
+Channel 0 gives the stroke seed. For a random sample use `unit(k) = (h >> 8) / 16777216`, in [0,1), and `signed(k) = 2 × unit(k) − 1`. Channels 1 and 2 move the centre. Channel 3 varies direction. Fill uses 4 for length, 5 for wobble, 30 for width jitter and 31 for lost-edge retention. Scatter uses 4 for width, 5 for aspect, 6 for bend and 8 for retention. Its clump octaves use channels 21 and 22, indexed by lattice corner with `seed XOR 0x6C756D70`. Channel 7 picks from the supplied colour list or the `colors_by` list blended at the jittered centre. Each generator sorts its accepted strokes by the unsigned hash on channel 99, then by signed `(i,j)` for ties. The order between items and between passes stays as written. A stroke's bristles come from its own seed, never its position in the list.
 
 ## Rendering and commands
 
@@ -206,6 +210,16 @@ Checked-in paintings live in `docs/paintings/<name>/program.json`. Their sibling
     ]}
   ]
 }
+```
+
+The water fill can take a different mix of touches near the shore and in the foreground. This fill uses the same region, brush and palette as the example above.
+
+```json
+{"fill": {"seed": 3, "region": "water", "brush": "broad", "width": 14,
+          "colors_by": {"reach": 36, "places": [
+            {"at": [72, 45], "colors": [["shallows", 3], ["ochre", 1]]},
+            {"at": [72, 82], "colors": [["blue", 3], ["shallows", 1]]}
+          ]}}}
 ```
 
 ### Crossed fills on a dome

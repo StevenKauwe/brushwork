@@ -242,6 +242,141 @@ fn scatter_weights_and_density_sample_canvas_anchored_cells() {
     }
 }
 
+fn check_one_place(kind: &str, item: Value) {
+    let list = json!([["#a14131", 2], ["cool", 3.5], ["#e89651", 1]]);
+    let mut p = program(json!([item]));
+    p["palette"] = json!({"cool":"#6772b3"});
+    let g = &mut p["passes"][0]["items"][0][kind];
+    g.as_object_mut().unwrap().remove("color");
+    g["colors"] = list.clone();
+    if kind == "scatter" {
+        g["alt"] = json!("cool");
+    }
+    let expected = serde_json::to_vec_pretty(&read(&p).expanded_program()).unwrap();
+    let g = &mut p["passes"][0]["items"][0][kind];
+    g.as_object_mut().unwrap().remove("colors");
+    g["colors_by"] = json!({"reach":0.01,"places":[{"at":[-9000,8000],"colors":list}]});
+    let planned = read(&p);
+    assert_eq!(read(&serde_json::to_value(&planned).unwrap()), planned);
+    let actual = serde_json::to_vec_pretty(&planned.expanded_program()).unwrap();
+    assert!(expected == actual, "{kind}: one-place colors_by changed the expanded bytes");
+}
+
+#[test]
+fn one_place_fill_expands_byte_identically_to_colors() {
+    check_one_place("fill", fill());
+}
+
+#[test]
+fn one_place_scatter_expands_byte_identically_to_colors() {
+    check_one_place("scatter", scatter());
+}
+
+fn two_places(y: f32) -> Value {
+    json!({"reach":40,"places":[
+        {"at":[64,y-200.],"colors":[["#ff0000",17]]},
+        {"at":[64,y+200.],"colors":[["#0000ff",1]]}
+    ]})
+}
+
+#[test]
+fn touches_near_each_place_take_its_colors() {
+    let mut p = program(json!([scatter()]));
+    p["regions"]["area"]["points"] = json!([[0, 0], [128, 0], [128, 512], [0, 512]]);
+    let g = &mut p["passes"][0]["items"][0]["scatter"];
+    g.as_object_mut().unwrap().remove("color");
+    g["spacing"] = json!(4);
+    g["colors_by"] = two_places(256.);
+    let touches = strokes(&p);
+    for (y, color) in [(56., [1., 0., 0.]), (456., [0., 0., 1.])] {
+        let near: Vec<_> = touches
+            .iter()
+            .filter(|s| {
+                let [x, cy] = touch_center(s);
+                (x - 64.).hypot(cy - y) <= 60.
+            })
+            .collect();
+        let own = near.iter().filter(|s| s.color == color).count();
+        eprintln!("at y={y}: {own}/{} touches within 60 px took the place's colour", near.len());
+        assert!(near.len() > 600 && own * 100 >= 99 * near.len(), "at y={y}: {own}/{} within 60 px", near.len());
+    }
+}
+
+#[test]
+fn touches_on_the_perpendicular_bisector_split_evenly() {
+    let mut p = program(json!([]));
+    p["regions"]["area"]["points"] = json!([[0, 0], [1024, 0], [1024, 1024], [0, 1024]]);
+    let probes: Vec<_> = (0..1024)
+        .map(|seed| {
+            let mut item = scatter();
+            item["scatter"]["seed"] = json!(seed);
+            item["scatter"]["spacing"] = json!(1024);
+            item
+        })
+        .collect();
+    p["passes"][0]["items"] = json!(probes);
+    // One horizontal touch per seed. Its y is exactly 1024 * unit(2).
+    // Translate the two places together to put each jittered touch exactly
+    // on the bisector. Up to y=824 both y±200 are representable in f32.
+    let planned: Vec<_> = probes
+        .into_iter()
+        .zip(strokes(&p))
+        .filter_map(|(mut item, s)| {
+            let y = s.path[0][1];
+            if y > 824. {
+                return None;
+            }
+            let g = &mut item["scatter"];
+            g.as_object_mut().unwrap().remove("color");
+            g["colors_by"] = two_places(y);
+            Some(item)
+        })
+        .collect();
+    p["passes"][0]["items"] = json!(planned);
+    let touches = strokes(&p);
+    let n = touches.len();
+    assert!(n > 750);
+    for color in [[1., 0., 0.], [0., 0., 1.]] {
+        let count = touches.iter().filter(|s| s.color == color).count();
+        let share = count as f64 / n as f64;
+        eprintln!("bisector {color:?}: {count}/{n} = {share:.3}");
+        assert!((share - 0.5).abs() <= 0.08, "bisector share {count}/{n} = {share:.3}, expected 0.50 ± 0.08");
+    }
+}
+
+#[test]
+fn coincident_places_concatenate_their_normalized_lists_in_order() {
+    let mut p = square_scatter(160, [2, 4]);
+    let g = &mut p["passes"][0]["items"][0]["scatter"];
+    g.as_object_mut().unwrap().remove("color");
+    g["colors"] = json!([["#cc0000", 1], ["#00cc00", 3], ["#0000cc", 3], ["#cc0000", 1]]);
+    let expected = strokes(&p);
+    let g = &mut p["passes"][0]["items"][0]["scatter"];
+    g.as_object_mut().unwrap().remove("colors");
+    g["colors_by"] = json!({"reach":1e-30,"places":[
+        {"at":[-10000,0],"colors":[["#cc0000",2],["#00cc00",6]]},
+        {"at":[-10000,0],"colors":[["#0000cc",3],["#cc0000",1]]}
+    ]});
+    assert_eq!(strokes(&p), expected);
+}
+
+#[test]
+fn growing_a_colors_by_scatter_preserves_surviving_strokes() {
+    let mut p = program(json!([scatter()]));
+    let g = &mut p["passes"][0]["items"][0]["scatter"];
+    g.as_object_mut().unwrap().remove("color");
+    g["colors_by"] = two_places(32.);
+    let old = strokes(&p);
+    p["regions"]["area"]["points"] = json!([[-36, -20], [168, -20], [168, 100], [-36, 100]]);
+    let new = strokes(&p);
+    assert!(old.len() > 50 && new.len() > old.len());
+    assert!(old.iter().any(|s| s.color != old[0].color));
+    let mut rest = new.iter();
+    for s in old {
+        assert!(rest.any(|next| *next == s), "lost or changed stroke {}", s.seed);
+    }
+}
+
 #[test]
 fn scatter_clumps_gather_touches() {
     let dispersion = |touches: &[Brushstroke]| {

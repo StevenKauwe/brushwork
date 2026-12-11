@@ -348,6 +348,71 @@ fn positive_weights_and_feather() {
 }
 
 #[test]
+fn generators_require_exactly_one_color_source() {
+    for (i, kind) in [(0, "fill"), (1, "scatter")] {
+        for extra in [None, Some("color"), Some("colors")] {
+            let mut p = example();
+            let g = p["passes"][i]["items"][0][kind].as_object_mut().unwrap();
+            g.remove("color");
+            g.remove("colors");
+            if let Some(key) = extra {
+                g.insert(key.into(), if key == "color" { json!("blue") } else { json!([["blue", 1]]) });
+                g.insert("colors_by".into(), json!({"reach":30,"places":[{"at":[0,0],"colors":[["blue",1]]}]}));
+            }
+            let error = Program::from_json(&p.to_string()).unwrap_err().to_string();
+            assert_eq!(error, format!("passes[{i}].items[0].{kind}.colors: supply exactly one of color, colors and colors_by"));
+        }
+    }
+}
+
+#[test]
+fn colors_by_validates_each_place_at_its_path() {
+    let place = json!({"at":[0,0],"colors":[["blue",1]]});
+    let valid = json!({"reach":30,"places":[place]});
+    for (pointer, value, suffix) in [
+        ("/places", json!([]), ".places"),
+        ("/places/0/colors", json!([]), ".places[0].colors"),
+        ("/places/0/colors/0/1", json!(0), ".places[0].colors[0][1]"),
+        ("/places/0/colors/0/1", json!(-1), ".places[0].colors[0][1]"),
+        ("/places/0/colors/0/0", json!("missing"), ".places[0].colors[0][0]"),
+        ("/places/0/colors/0/0", json!("#zz1122"), ".places[0].colors[0][0]"),
+        ("/reach", json!(0), ".reach"),
+        ("/reach", json!(-3), ".reach"),
+        ("/reach", json!(1e40), ".reach"),
+        ("/places/0/at", json!([1e40, 0]), ".places[0].at"),
+        ("/places/0", json!({"at":[0,0],"colors":[["blue",1]],"extra":0}), ".places[0].extra"),
+        ("", json!({"reach":30,"places":[place],"extra":0}), ".extra"),
+        ("/places/0", json!({"colors":[["blue",1]]}), ".places[0].at"),
+        ("/places/0", json!({"at":[0,0]}), ".places[0].colors"),
+        ("/places/0", json!([[0, 0], [["blue", 1]]]), ".places[0]"),
+        ("", json!([30, [place]]), ""),
+        ("", Value::Null, ""),
+    ] {
+        let mut plan = valid.clone();
+        *plan.pointer_mut(pointer).unwrap() = value;
+        let mut p = example();
+        let g = &mut p["passes"][0]["items"][0]["fill"];
+        g.as_object_mut().unwrap().remove("colors");
+        g["colors_by"] = plan;
+        invalid(&p, &format!("passes[0].items[0].fill.colors_by{suffix}"));
+    }
+    let mut p = example();
+    p["passes"][0]["items"][1]["stroke"]["colors_by"] = valid;
+    invalid(&p, "passes[0].items[1].stroke.colors_by");
+}
+
+#[test]
+fn overflowing_place_weight_names_the_entry() {
+    let mut p = example();
+    let g = &mut p["passes"][0]["items"][0]["fill"];
+    g.as_object_mut().unwrap().remove("colors");
+    g["colors_by"] = json!({"reach":20,"places":[{"at":[0,0],"colors":[["blue","overflow"]]}]});
+    let raw = p.to_string().replace("\"overflow\"", "1e999");
+    let error = Program::from_json(&raw).unwrap_err().to_string();
+    assert!(error.starts_with("passes[0].items[0].fill.colors_by.places[0].colors[0][1]:"), "{error}");
+}
+
+#[test]
 fn cell_budget_counts_examined_cells_even_at_zero_density() {
     let mut p = example();
     p["passes"][1]["items"][0]["scatter"]["density"] = json!(0);
