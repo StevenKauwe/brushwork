@@ -70,10 +70,23 @@ pub struct Style {
     /// The colour (0-255) the frame's canvas is primed with. None: the warm toned ground. (Watercolour and mixed
     /// media paint on their paper whatever this says.)
     pub ground: Option<Col>,
+    /// Scales the brushes a frame's forms are painted with ([`Dynamics::stroke_scale`]). The default, 1, keeps the
+    /// painter's own size. Below 1 the strokes are finer. Above 1 they are broader and looser. The engine clamps
+    /// the scale to 0.25–3. The canvas page's range is 0.7–1.4.
+    pub stroke_scale: f32,
 }
 impl Style {
-    pub const DEFAULT: Style =
-        Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[], ground: None };
+    pub const DEFAULT: Style = Style {
+        cast: &[],
+        airy: &["sky", "sun", "far"],
+        leaf_tags: &[],
+        hole_tags: &[],
+        bands: None,
+        lighting: None,
+        palette: &[],
+        ground: None,
+        stroke_scale: 1.0,
+    };
 }
 /// Where strokes are laid: on the CPU (the reference) or on the GPU (the `gpu` feature; see gpu.rs).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -167,6 +180,8 @@ fn softness(family: &str) -> f32 {
 const VARNISH: f32 = 1.2;
 /// How much the canvas weave shows, unless a painting says otherwise (`Painting::weave`).
 const WEAVE: f32 = 0.02;
+/// Scales the centered grain (RMS 0.524776548336) to the thread lattice (RMS 0.499143357204) over `0..512` on both axes.
+const GRAIN_LIGHT: f32 = 0.951;
 /// How high the canvas threads stand for a brush skimming them, in paint thickness, at the default weave.
 const THREADS: f32 = 0.25;
 /// The film's canvas: `Painting::new` and every frame are 1920 x 1080 (`Painting::with_size` makes others).
@@ -281,9 +296,12 @@ pub struct Painting {
     /// How much richer paint looks lit than its own colour, as varnished paint does: its chroma (its distance from
     /// its own grey) is multiplied by this when it is lit. 1 leaves the colour as it is; 1.2 unless set.
     pub varnish: f32,
-    /// How much the canvas weave shows in the light: the height of its threads, as paint thickness (it shows where
+    /// How much the canvas weave shows in the light: the height of its threads or grain, as paint thickness (it shows where
     /// the paint is thin, and not at all at 0). 0.02 unless set.
     pub weave: f32,
+    /// Light the canvas weave as an irregular grain (the one a dry brush meets) instead of the regular thread lattice.
+    /// Off by default: films and photos keep the lattice.
+    pub weave_grain: bool,
     /// How far the paint stands up and how strongly its relief is lit: 0.4 unless set (thin paint that only just
     /// shows how it was put on); 1 is heavy impasto.
     pub body: f32,
@@ -462,6 +480,7 @@ impl Painting {
             view: 1.0,
             varnish: VARNISH,
             weave: WEAVE,
+            weave_grain: false,
             body: BODY,
             lean: None,
             coverage: None,
@@ -499,6 +518,7 @@ impl Painting {
             view: 1.0,
             varnish: VARNISH,
             weave: WEAVE,
+            weave_grain: false,
             body: BODY,
             lean: Some(ground),
             coverage: None,
@@ -612,6 +632,7 @@ impl Painting {
             view: 1.0,
             varnish: VARNISH,
             weave: WEAVE,
+            weave_grain: false,
             body: BODY,
             lean: None,
             coverage: None,
@@ -1270,7 +1291,12 @@ impl Painting {
         }
         let hgt = |x: usize, y: usize| -> f32 {
             let (xf, yf) = ((x + self.origin[0]) as f32, (y + self.origin[1]) as f32);
-            let weave = self.weave * ((xf * 1.55).sin() * (yf * 1.55).sin());
+            let weave = if self.weave_grain {
+                self.weave * GRAIN_LIGHT * (2.0 * grain(xf, yf) - 1.0)
+            } else {
+                // fast_photo.rs keeps this thread lattice so photos stay byte-identical.
+                self.weave * ((xf * 1.55).sin() * (yf * 1.55).sin())
+            };
             let (x, y) = (x.min(wi - 1), y.min(hi - 1));
             let t = soft[(y - sy0) * sw + x - sx0];
             t + weave * (1.0 - t).clamp(0.15, 1.0) * under(y * wi + x)
@@ -3575,6 +3601,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
     } else {
         Painting::new()
     };
+    p.dynamics.stroke_scale = style().stroke_scale;
     // GPU: everything is planned here as usual, and the strokes are laid on the GPU at the end. (Watercolour,
     // mixed media and bite holes paint the canvas directly here, so those frames stay on the CPU.)
     if record && !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed) && style().leaf_tags.is_empty() {
@@ -6707,6 +6734,24 @@ mod tests {
         assert_eq!((primed.canvas, primed.view, primed.varnish, primed.weave), (painted.canvas, painted.view, painted.varnish, painted.weave));
     }
 
+    #[test]
+    fn a_frame_is_painted_with_the_style_stroke_scale() {
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let form_strokes = |style| {
+            let _style = styled(style);
+            let rec = plan_frame(&film, 0.0, 1, true).rec.unwrap();
+            // In dusk, the form strokes carry a shape mask. The owl's outline is unmasked and the moon's glow has its own commands.
+            let widths = rec.cmds.iter().filter(|cmd| cmd.kind == 0 && cmd.mask_w > 0).map(|cmd| cmd.width);
+            let count = widths.clone().count();
+            (count, widths.sum::<f32>() / count as f32)
+        };
+        let (default_count, default_mean) = form_strokes(Style::DEFAULT);
+        let (broad_count, broad_mean) = form_strokes(Style { stroke_scale: 1.4, ..Style::DEFAULT });
+        let ratio = broad_mean / default_mean;
+        assert!(ratio > 1.3 && ratio < 1.5, "mean form stroke width ratio {ratio:.3} at scale 1.4 (expected between 1.3 and 1.5)");
+        assert!(broad_count < default_count, "expected fewer form strokes at scale 1.4, got {broad_count} against {default_count} at 1.0");
+    }
+
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];
 
     #[test]
@@ -6836,6 +6881,25 @@ mod tests {
         assert!(high < low, "mean coverage at low tooth {low}, high tooth {high}");
     }
 
+    // Center on the window mean and normalize each lag using only pairs inside the window.
+    fn autocorrelations<const N: usize>([width, height]: [usize; 2], lags: [(usize, usize); N], at: impl Fn(usize, usize) -> f64) -> (f64, [f64; N]) {
+        let len = width * height;
+        let mean = (0..len).map(|i| at(i % width, i / width)).sum::<f64>() / len as f64;
+        let correlations = lags.map(|(dx, dy)| {
+            let (mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0);
+            for y in 0..height - dy {
+                for x in 0..width - dx {
+                    let (a, b) = (at(x, y) - mean, at(x + dx, y + dy) - mean);
+                    aa += a * a;
+                    bb += b * b;
+                    ab += a * b;
+                }
+            }
+            ab / (aa * bb).sqrt()
+        });
+        (mean, correlations)
+    }
+
     #[test]
     fn a_dry_brush_breaks_raggedly_not_on_a_lattice() {
         let _style = styled(Style::DEFAULT);
@@ -6852,23 +6916,8 @@ mod tests {
         }
 
         let cv = p.coverage().unwrap();
-        let (width, height) = (140, 24);
-        let at = |x: usize, y: usize| f64::from(cv[(48 + y) * 256 + 58 + x]);
-        let mean = (0..height).flat_map(|y| (0..width).map(move |x| at(x, y))).sum::<f64>() / (width * height) as f64;
-        // Center the coverage on the box mean and normalize using only pairs inside the box.
         let lags = [(4, 0), (0, 4), (8, 0)];
-        let correlations = lags.map(|(dx, dy)| {
-            let (mut aa, mut bb, mut ab) = (0.0, 0.0, 0.0);
-            for y in 0..height - dy {
-                for x in 0..width - dx {
-                    let (a, b) = (at(x, y) - mean, at(x + dx, y + dy) - mean);
-                    aa += a * a;
-                    bb += b * b;
-                    ab += a * b;
-                }
-            }
-            ab / (aa * bb).sqrt()
-        });
+        let (mean, correlations) = autocorrelations([140, 24], lags, |x, y| f64::from(cv[(48 + y) * 256 + 58 + x]));
         // Measured with the sine grid in the tooth block, at (4, 0), (0, 4) and (8, 0) pixels.
         const SINE_GRID: [f64; 3] = [0.885_029_144, 0.805_648_988, 0.865_877_137];
         assert!(mean > 0.15 && mean < 0.85, "mean drag coverage {mean}");
@@ -6877,6 +6926,29 @@ mod tests {
                 actual <= 0.5 * sine,
                 "lag {lag:?} autocorrelation {actual:.9} exceeds half the sine-grid value {sine:.9} (all lags {correlations:.9?}, mean coverage {mean:.9})"
             );
+        }
+    }
+
+    #[test]
+    fn the_lit_weave_is_irregular_with_grain() {
+        let _style = styled(Style::DEFAULT);
+        let (side, margin) = (256, 16);
+        let mut p = Painting::with_size(side, side, [0.5; 3]);
+        p.weave = 0.1;
+        assert!(!p.weave_grain);
+        let lags = [(4, 0), (0, 4), (4, 4)];
+        let measure = |p: &Painting| {
+            let lit = p.lit();
+            let rgb = lit.as_chunks::<3>().0;
+            let at = |x: usize, y: usize| f64::from(lum3(rgb[(margin + y) * side + margin + x].map(f32::from)));
+            autocorrelations([side - 2 * margin; 2], lags, at).1
+        };
+        let lattice = measure(&p);
+        p.weave_grain = true;
+        let grain = measure(&p);
+        eprintln!("luminance autocorrelation at {lags:?}, lattice {lattice:.9?}, grain {grain:.9?}");
+        for ((lag, grain_r), lattice_r) in lags.into_iter().zip(grain).zip(lattice) {
+            assert!(grain_r <= 0.5 * lattice_r, "at lag {lag:?}, grain autocorrelation {grain_r:.9} exceeds half the lattice value {lattice_r:.9}");
         }
     }
 
@@ -7540,13 +7612,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_window_onto_a_canvas_paints_and_lights_as_the_canvas_does_there() {
+    fn assert_window_matches_canvas(weave_grain: bool) {
         let _style = styled(Style::DEFAULT);
         ZOOM.with(|z| z.set(1.0));
         let (w, h) = (400, 240);
         let paint = |size: [usize; 2], origin: [usize; 2]| {
             let mut p = Painting::with_size(size[0], size[1], CREAM).with_origin(origin);
+            p.weave_grain = weave_grain;
             p.keep_coverage();
             p.view = 2.4;
             for s in sample_strokes(-(origin[0] as f32), -(origin[1] as f32)) {
@@ -7556,10 +7628,12 @@ mod tests {
         };
         let whole = paint([w, h], [0, 0]);
         assert_eq!(whole.origin(), [0, 0]);
+        let rgb = whole.lit();
         let layer = whole.layer_rgba().unwrap();
         for (o, sz) in [([96, 40], [200, 150]), ([131, 0], [57, h]), ([0, 77], [w, 90])] {
             let win = paint(sz, o);
             assert_eq!(win.origin(), o);
+            let window_rgb = win.lit();
             let part = win.layer_rgba().unwrap();
             let (x0, x1) = (if o[0] == 0 { 0 } else { 2 }, if o[0] + sz[0] == w { sz[0] } else { sz[0] - 2 });
             let (y0, y1) = (if o[1] == 0 { 0 } else { 2 }, if o[1] + sz[1] == h { sz[1] } else { sz[1] - 2 });
@@ -7567,9 +7641,20 @@ mod tests {
                 for x in x0..x1 {
                     let (i, j) = (y * sz[0] + x, (y + o[1]) * w + x + o[0]);
                     assert!(win.col[i] == whole.col[j] && win.thick[i] == whole.thick[j], "{o:?}: the window painted ({x}, {y}) differently");
+                    assert_eq!(window_rgb[i * 3..i * 3 + 3], rgb[j * 3..j * 3 + 3], "RGB differs at window {o:?}, pixel ({x}, {y})");
                     assert_eq!(part[i * 4..i * 4 + 4], layer[j * 4..j * 4 + 4], "{o:?}: the window lit ({x}, {y}) differently");
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_window_onto_a_canvas_paints_and_lights_as_the_canvas_does_there() {
+        assert_window_matches_canvas(false);
+    }
+
+    #[test]
+    fn a_window_lights_the_grain_as_the_whole_canvas_does() {
+        assert_window_matches_canvas(true);
     }
 }

@@ -100,6 +100,7 @@ fn laying_the_expanded_strokes_matches_the_render() {
     painting.weave = 0.04;
     painting.varnish = 1.1;
     painting.body = 0.7;
+    painting.weave_grain = true;
     // (the renderer's canvas keeps its paint open, so a translucent sweep's pieces cover once)
     painting.keep_wet();
     let pieces: usize = p.expand().unwrap()[0].strokes.iter().map(|s| s.lay(&mut painting)).sum();
@@ -771,6 +772,7 @@ fn nib_carry_clip_and_brush_settings_reach_the_engine() {
     let p = read(&program(json!([item])));
     assert!(matches!(p.expand().unwrap()[0].strokes[0].width, StrokeWidth::Nib(_)));
     let mut painting = Painting::with_size(96, 64, [210u8, 184, 144].map(|v| f32::from(v) / 255.));
+    painting.weave_grain = true;
     painting.keep_wet();
     let ground = painting.lit();
     let rgb = [1., 0., 0.];
