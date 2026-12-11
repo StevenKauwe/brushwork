@@ -176,6 +176,34 @@ fn figure_reports_and_draws_a_cropped_sheet() {
 }
 
 #[test]
+fn figure_reports_how_far_a_painting_draws_each_landmark_from_the_construction() {
+    let dir = directory("figure-drawn");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/figure.json");
+    let json: Value = serde_json::from_slice(&command(&[Path::new("figure"), &source, Path::new("--json")])).unwrap();
+    let at = |name: &str| json[0]["landmarks"].as_array().unwrap().iter().find(|l| l["name"] == name).unwrap()["at"].clone();
+    let (nose, chin) = (at("nose"), at("chin"));
+    // The nose drawn where the construction puts it; the chin drawn 3 px right and 4 px low.
+    let drawn = dir.join("drawn.json");
+    let points = serde_json::json!({"maid": {"nose": nose, "chin": [chin[0].as_f64().unwrap() + 3., chin[1].as_f64().unwrap() + 4.]}});
+    fs::write(&drawn, points.to_string()).unwrap();
+    let sheet = dir.join("sheet.png");
+    let output = command(&[Path::new("figure"), &source, Path::new("--json"), Path::new("--drawn"), &drawn, Path::new("--sheet"), &sheet]);
+    let report: Value = serde_json::from_slice(&output).unwrap();
+    let drawing = &report[0]["drawing"];
+    let point = |name: &str| drawing["landmarks"].as_array().unwrap().iter().find(|l| l["name"] == name).unwrap().clone();
+    assert!(point("nose")["distance"].as_f64().unwrap() < 1e-9);
+    assert!((point("chin")["distance"].as_f64().unwrap() - 5.).abs() < 1e-9);
+    assert!((drawing["rms"].as_f64().unwrap() - (12.5f64).sqrt()).abs() < 1e-9);
+    assert!(image::open(&sheet).unwrap().into_rgb8().pixels().any(|p| p.0 == [255, 140, 0]));
+    let text = String::from_utf8(command(&[Path::new("figure"), &source, Path::new("--drawn"), &drawn])).unwrap();
+    assert!(text.contains("drawing rms 3.5 px"));
+    fs::write(&drawn, r#"{"maid": {"no-such": [1, 2]}}"#).unwrap();
+    let failure = Command::new(env!("CARGO_BIN_EXE_brushwork-program")).arg("figure").arg(&source).arg("--drawn").arg(&drawn).output().unwrap();
+    assert!(!failure.status.success() && String::from_utf8_lossy(&failure.stderr).contains("unknown landmark"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn figure_measures_feathered_pixel_coverage() {
     let dir = directory("figure-coverage");
     let source = dir.join("program.json");

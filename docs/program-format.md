@@ -231,7 +231,7 @@ brushwork-program render program.json out.png
 brushwork-program render program.json out.png --passes passes --reveal reveal --frames 12
 brushwork-program sheet program.json sheet.png --height 240
 brushwork-program lint program.json --focus 350,200,820,810
-brushwork-program figure program.json [--json] [--sheet out.png [--under image] [--crop x0,y0,x1,y1] [--zoom N]] [--painted image]
+brushwork-program figure program.json [--json] [--sheet out.png [--under image] [--crop x0,y0,x1,y1] [--zoom N]] [--painted image] [--drawn points.json]
 ```
 
 `expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The palette, brush and region maps are empty and `figures` is omitted. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
@@ -244,7 +244,7 @@ brushwork-program figure program.json [--json] [--sheet out.png [--under image] 
 
 `sheet` places one scaled image per pass from left to right, preserving aspect ratio and separating panels with 8 px of the resolved ground colour. Height defaults to 240 px and must be a positive integer. A sheet needs at least one pass.
 
-`figure` prints each pose, fit RMS and residuals, and each visible face's region, class, k and planned L*. `--json` prints the full reports. With a canvas-sized `--painted` image, `painted_l` is the mean pixel L* weighted by the face mask's pixel-centre coverage. A hidden face or a face with zero sampled coverage has a null measurement.
+`figure` prints each pose, fit RMS and residuals, and each visible face's region, class, k and planned L*. `--json` prints the full reports. With a canvas-sized `--painted` image, `painted_l` is the mean pixel L* weighted by the face mask's pixel-centre coverage. A hidden face or a face with zero sampled coverage has a null measurement. `--drawn` checks a painting's drawing against the construction: it reads `{figure: {landmark: [x,y]}}`, points placed where the painting puts each feature, and reports for each the `error` (drawn minus the construction's projected landmark) and `distance` in px, with their `rms`, as each report's `drawing` in `--json` and in the summary. The sheet marks each drawn point with an orange cross joined to the construction's point.
 
 `--sheet` writes a construction PNG over the canvas-sized `--under` image or the resolved ground colour. Crop to integer canvas bounds (default whole canvas), then resize with Lanczos3 at positive integer zoom (default 2). Overlay in screen pixels using sRGB blending and polygon coverage with 0.75 px feather. In far-to-near order, fill visible faces at alpha 0.18 in light `#ffd27a`, half-tone `#7fbf7f` or shadow `#6a78d8`, and outline each in 1 px `#3a2410` at alpha 0.8. Round-solid outlines are 1 px `#c8281e` at 0.6 and guides are 2 px `#e0281e` at 0.9. Landmarks are magenta 24-sided discs of radius 3 px. Placed fit points have cyan crosses with 6 px arms of width 2 px and a 2 px yellow line to each fitted point. With `--painted`, show available planned and measured L* as adjacent 10 × 10 px neutral-grey squares at the face centroid, planned on the left and measured on the right, with 1 px black borders.
 

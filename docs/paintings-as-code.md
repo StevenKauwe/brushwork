@@ -116,7 +116,9 @@ on it reads as a mask. Place a `figures` entry ([program-format.md § Figures](p
 `loomis-head` canon to five to eight landmarks placed on the reference (eyes, brow, nose tip and mouth at weight 2;
 mouth corners; the chin at weight 0.5, since the bottom of a chin is a silhouette point that slides with the turn), and
 check the fit with `brushwork-program figure --sheet ... --under reference.jpg` at 2x: the face midline must run
-through the nose tip and the mouth. Give the light's direction and a `key` of the shadow, half-tone and light
+through the nose tip and the mouth. The fit checks the reference, not your painting: draw the same construction
+over your painting (`--under painting.png`) and give `--drawn` the points where your painting puts the eyes, nose,
+mouth and chin; their error in px is the drawing, which no other check sees. Give the light's direction and a `key` of the shadow, half-tone and light
 mixtures; the plan then keys every plane, with the half-tones between the light and the shadow in luminance, not in
 L*, so they come out lighter than a mixture halfway in L*. Paint with one family of strokes across the form, each
 taking its plane's colour (`maid.head.cheek-r`) at its start and `carry`ing the next plane's colour at its end. Strokes
