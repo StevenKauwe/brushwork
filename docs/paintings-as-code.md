@@ -83,6 +83,18 @@ toward it: probed with a dark at L* 30 into a middle at L* 49 (load 0.8), the pl
 34.6 at 0.5 and 39.5 at 0.8 (30.4 dry). Each further 0.1 of wet costs about 2 L* for a softer edge. Lay the plane
 at 0.3 for its value, then lose the edge that should be lost with a wet half-tone laid after it.
 
+That probe laid a dark into a middle tone. A light laid wet into open darker paint is another case: the dark wins the
+Kubelka-Munk mix, so the light dissolves even at low wet. A flesh light at L* 71 laid at `wet` 0.25 into an open
+shadow at L* 33 landed at L* 55 (wet 0.15-0.3 into an open middle-dark lose it the same way); at `wet` 0 it held 71
+(The Milkmaid). Into an open half-tone a light at wet 0.35 softens and holds. Lay a light on a dark at `wet` 0, or on
+a pass with `"dry": true`.
+
+**A soft side takes three strokes.** No single stroke softens its own side on dried paint: every tool keeps a 2-3 px
+side, and `wet` has nothing open to melt into. Where a light turns softly into shadow, lay a half-tone open over the
+set dark, the light into it at `wet` about 0.35, then a narrow crest of the light at wet 0. On a flesh shadow at L* 26
+that gave a 22 px soft side with the light at full value (L* 69); the light at wet 0.35 alone lands about 7 L* low,
+and halos of wider semi-opaque strokes soften in visible steps.
+
 **A small feature is pulls clipped to its traced shape, not separate leaves.** A leaf tapers to points at both ends
 and keeps a crisp side at low wet, so small neighbouring planes (a nostril's wedge, two lips) part into blobs,
 lozenges or a bow tie, with ground between them. Trace the feature's shape on the grid, as you would an eye's
