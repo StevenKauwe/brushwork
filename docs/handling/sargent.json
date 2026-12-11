@@ -32,8 +32,9 @@
     "body_by_period": {
       "1877-1886 Paris": 0.55,
       "1885-1889 plein air": 0.75,
-      "1886-1907 portraits and studies": 0.6
-    }
+      "1886-1907 portraits and studies": 0.3
+    },
+    "body_note": "Egyptian Woman, session 2: at 0.6 broad flats (60-70 px) print regular corduroy ridges through even flesh; 0.3 mostly removes them. Thick-looking paint comes from load and colour, not from body."
   },
   "pigments": {
     "lead white": "#f2eee3",

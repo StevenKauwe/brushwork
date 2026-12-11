@@ -60,12 +60,20 @@ centre of interest.
 **Edges are lost and found.** Where two neighbouring areas are close in value, let their strokes cross the boundary
 and the edge go; keep a crisp edge only where the picture needs one. A region's polygon is a scaffold: clipped
 strokes take its edge, and a straight polygon side reads as a ruled line. Feather regions, and lay contours with
-strokes that follow the form and end ragged.
+strokes that follow the form and end ragged. Three tools do this:
+- A touch laid with `wet` into open paint melts at its sides, up to 0.35 x `wet` x `width` outward. The same touch on
+  dried paint keeps its edge, so wet-into-wet is a lost edge and wet-on-dry is a found one.
+- A fill with `edge: "lost"` thins out across its region's `feather` instead of being cut there.
+- A generator with a `field` and `follow` runs its strokes round, out from, or along a form.
 
 Regions (`regions`) are scaffolds: name each mass once and reuse it to clip strokes and feed generators. Generators
 (`fill`, `scatter`) take a seed; each touch's seed comes from its place, so you can grow a region without the other
 strokes moving. A generator's `colors` are weighted, so one `scatter` can lay a field of broken colour; its `alt`
-loads a second colour on some bristles of every touch (how many: the brush's `alt_share`).
+loads a second colour on some bristles of every touch (how many: the brush's `alt_share`). A `scatter` with `clump`
+gathers its touches into patches of a given size, and `size_bias` above 1 makes most touches small with a few large:
+use both for foliage, blooms, broken sky and colour patches, which read as confetti when evenly spread. A `field`
+(`around` or `radial` a centre, or `along` or `across` the region's outline) with `follow` curves each stroke along a
+form: a dome, a cheek, a fold, a band of sky round a cloud.
 
 Generators are for fields. Where the drawing is the point (an edge that turns a form, a figure, a boat, the line of a
 bank), lay explicit `stroke`s with their own paths and widths: a few placed strokes carry a picture that thousands of
@@ -82,11 +90,17 @@ scattered ones cannot.
   canvas edge where the paint should reach it. For a lay-in that covers, use `spacing` about 0.45 x `width` and a
   load about 0.6, or two coats with different seeds.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
-  Lay lights over a pass with `"dry": true`, or with `wet` 0.
+  Lay lights over a pass with `"dry": true`, or with `wet` 0. Wet touches also spread wider than their width (the
+  melt), so a small wet mark swells a little: check small marks at 1:1.
+- Judge softness at 1:1 by eye. The handling score can rise as passages blur, and his touches stay distinct with soft
+  sides, not mush.
 - There is no "this region minus that one": lay a field's touches before the things that stand on it, or shape the
   field's region round them (a polygon can wind round a hole through a slit).
-- A `fill` lays its rows on a straight lattice at its flow's average angle, so on a strongly curving flow (round a
-  head) its rows leave bare stripes: split the area into patches of one angle each, or lay two coats.
+- A `fill` lays its rows on a straight lattice at its flow's average angle, and axis-aligned under a `field`. On a
+  strongly curving flow (round a head) its rows can leave bare stripes even with `follow`: overlap two fills with
+  different seeds, or split the area into patches of one angle each.
+- The canvas weave is lit on an irregular grain in program paintings, so `weave` up to about 0.12 reads as canvas,
+  not hatching. Use it where the photograph's surface shows the canvas through thin paint.
 - Scratch files go in your own work folder, never a shared temporary path.
 - Try brushes and mixtures on small test programs (a 300 px canvas renders in milliseconds); `expand` prints every
   colour resolved to hex. Tests are not revisions.

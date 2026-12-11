@@ -215,7 +215,8 @@ Leave out:
   `canvas.varnish` covers the picture. He "didn't like a glossy varnish" (Tate), so the profile uses a low 1.1.
 - **Dry-brush on bare canvas.** The profile uses ragged stroke ends rather than `tooth` for his scrubbed edges.
 - **Relief.** `body` is one value for the whole canvas. Thin background against a thick head comes from each brush's
-  `load`.
+  `load`. Keep `body` low (0.3 for the portraits): at 0.6 broad flats print regular corduroy ridges through even flesh
+  (Egyptian Woman, session 2).
 - **The charcoal placing.** It isn't painted; the rub-in's shadow outline does its job.
 
 ## Sources
