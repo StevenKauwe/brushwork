@@ -6802,10 +6802,11 @@ mod tests {
 
     #[test]
     fn a_new_canvas_paints_as_it_always_has() {
-        // `Painting::new` stays 1920 x 1080 on its toned ground. The ground and strokes, lit, keep their 0.5.0
-        // fingerprints. Only the dusk frame has a new one: its shapes are blocked in and have lost their cut-in
-        // band, and its owl no longer throws an automatic shadow. (These are Linux x86_64 values, taken by CI; on
-        // macOS a few float functions round differently and this test fails on every commit.)
+        // `Painting::new` stays 1920 x 1080 on its toned ground. The ground, lit, keeps its 0.5.0 fingerprint. The
+        // strokes and the dusk frame have new ones since their broken paint breaks up continuously (paintings-C11);
+        // the dusk frame's shapes are also blocked in without their cut-in band, and its owl throws no automatic
+        // shadow. (These are Linux x86_64 values, taken by CI; on macOS a few float functions round differently and
+        // this test fails on every commit.)
         let (ground, painted) = {
             let _style = styled(Style::DEFAULT);
             ZOOM.with(|z| z.set(1.0));
@@ -6823,7 +6824,7 @@ mod tests {
             let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
             fingerprint(paint_frame(&film, 0.0, 1))
         };
-        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0xEAD6_205C_404C_558E, 0x62D3_A866_6B93_1B5D));
+        assert_eq!((ground, painted, frame), (0x0632_F2CE_CEEE_F729, 0x4547_FF9F_15EC_F942, 0x8234_00B2_9196_F944));
     }
 
     #[test]
