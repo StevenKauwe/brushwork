@@ -25,6 +25,21 @@ fn scatter() -> Value {
     json!({"scatter":{"seed":37,"region":"area","tool":"filbert","spacing":8,"size":[2,5],"color":"#738ca8"}})
 }
 
+fn square_scatter(side: u32, size: [u32; 2]) -> Value {
+    let mut p = program(json!([scatter()]));
+    p["canvas"]["width"] = json!(side);
+    p["canvas"]["height"] = json!(side);
+    p["regions"]["area"]["points"] = json!([[0, 0], [side, 0], [side, side], [0, side]]);
+    let s = &mut p["passes"][0]["items"][0]["scatter"];
+    s["spacing"] = json!(10);
+    s["size"] = json!(size);
+    p
+}
+
+fn touch_center(s: &Brushstroke) -> [f32; 2] {
+    std::array::from_fn(|k| s.path[0][k].midpoint(s.path[1][k]))
+}
+
 fn fill() -> Value {
     json!({"fill":{"seed":5,"region":"area","tool":"flat","spacing":7,"width":7,"length":16,"color":"#c9b458"}})
 }
@@ -166,6 +181,122 @@ fn scatter_weights_and_density_sample_canvas_anchored_cells() {
     for s in &half {
         assert!(rest.any(|next| next == s));
     }
+}
+
+#[test]
+fn scatter_clumps_gather_touches() {
+    let dispersion = |touches: &[Brushstroke]| {
+        let mut counts = [0_u32; 100];
+        for stroke in touches {
+            let [x, y] = touch_center(stroke).map(|v| (v / 60.).floor() as usize);
+            counts[y * 10 + x] += 1;
+        }
+        let mean = touches.len() as f64 / counts.len() as f64;
+        let variance = counts.iter().map(|&n| (f64::from(n) - mean).powi(2)).sum::<f64>() / counts.len() as f64;
+        variance / mean
+    };
+    let mut p = square_scatter(600, [4, 6]);
+    let even = strokes(&p);
+    assert_eq!(even.len(), 3600);
+    let even_ratio = dispersion(&even);
+    assert!(even_ratio < 1., "unclumped variance/mean {even_ratio}");
+
+    p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1});
+    let clumped_ratio = dispersion(&strokes(&p));
+    assert!(clumped_ratio > 2., "clumped variance/mean {clumped_ratio}");
+    p["passes"][0]["items"][0]["scatter"]["clump"]["amount"] = json!(0);
+    assert_eq!(strokes(&p), even);
+}
+
+#[test]
+fn clump_octaves_select_cells_on_both_sides_of_the_origin() {
+    let mut p = program(json!([scatter()]));
+    p["regions"]["area"]["points"] = json!([[-16, -16], [16, -16], [16, 16], [-16, 16]]);
+    let s = &mut p["passes"][0]["items"][0]["scatter"];
+    s["clump"] = json!({"size":17.5,"amount":0.625});
+    s["density"] = json!(0.75);
+    let cells = |p: &Value| {
+        let mut cells: Vec<_> = strokes(p).iter().map(|s| touch_center(s).map(|v| (v / 8.).floor() as i32)).collect();
+        cells.sort_unstable();
+        cells
+    };
+    assert_eq!(cells(&p), [[-2, -2], [-2, -1], [-2, 1], [-1, -2], [-1, -1], [0, -2], [0, -1], [0, 0], [1, 0]]);
+
+    // At this scale the lattice indices exceed i64, but the hash still takes their low 32 bits.
+    p["passes"][0]["items"][0]["scatter"]["clump"]["size"] = json!(f32::MIN_POSITIVE);
+    assert_eq!(cells(&p), [[-2, -2], [-2, -1], [-1, -2], [-1, -1], [0, 0], [1, 0]]);
+}
+
+#[test]
+fn a_clump_is_the_same_in_any_region() {
+    let mut p = square_scatter(600, [4, 6]);
+    let s = &mut p["passes"][0]["items"][0]["scatter"];
+    s.as_object_mut().unwrap().remove("color");
+    s["colors"] = json!([["#ffffff", 1], ["#4785b3", 2]]);
+    s["clump"] = json!({"size":60,"amount":1});
+    p["regions"]["area"]["points"] = json!([[-300, -300], [300, -300], [300, 300], [-300, 300]]);
+    let mut large = strokes(&p);
+
+    // The smaller square cuts through cells and crosses both canvas axes.
+    p["regions"]["area"]["points"] = json!([[-93, -71], [107, -71], [107, 129], [-93, 129]]);
+    let small = strokes(&p);
+    large.retain(|s| {
+        let [x, y] = touch_center(s);
+        (-93.0..107.0).contains(&x) && (-71.0..129.0).contains(&y)
+    });
+    assert!(!small.is_empty());
+    assert_eq!(small, large);
+}
+
+#[test]
+fn size_bias_favours_small_touches() {
+    let median_width = |touches: &[Brushstroke]| {
+        assert_eq!(touches.len(), 400);
+        let mut widths: Vec<_> = touches
+            .iter()
+            .map(|s| match s.width {
+                StrokeWidth::Even(w) => w,
+                _ => panic!("expected an even scatter width"),
+            })
+            .collect();
+        widths.sort_unstable_by(f32::total_cmp);
+        widths[199].midpoint(widths[200])
+    };
+    let mut p = square_scatter(200, [4, 40]);
+    let default = strokes(&p);
+    p["passes"][0]["items"][0]["scatter"]["size_bias"] = json!(1);
+    let uniform = strokes(&p);
+    assert_eq!(uniform, default);
+    let median = median_width(&uniform);
+    assert!(18. < median && median < 26., "median width at bias 1 was {median}");
+
+    p["passes"][0]["items"][0]["scatter"]["size_bias"] = json!(3);
+    let median = median_width(&strokes(&p));
+    assert!(median < 12., "median width at bias 3 was {median}");
+}
+
+#[test]
+fn scatter_settings_round_trip_and_defaults_are_omitted() {
+    let mut p = program(json!([scatter()]));
+    let default = read(&p);
+    p["passes"][0]["items"][0]["scatter"]["size_bias"] = json!(1);
+    assert_eq!(read(&p), default);
+    let data = serde_json::to_value(&default).unwrap();
+    let s = &data["passes"][0]["items"][0]["scatter"];
+    assert!(s.get("clump").is_none() && s.get("size_bias").is_none());
+
+    let s = &mut p["passes"][0]["items"][0]["scatter"];
+    s["clump"] = json!({"size":32.5,"amount":0.75});
+    s["size_bias"] = json!(2.5);
+    let original = read(&p);
+    let data = serde_json::to_value(&original).unwrap();
+    let stored = &data["passes"][0]["items"][0]["scatter"];
+    for key in ["clump", "size_bias"] {
+        assert_eq!(stored[key], p["passes"][0]["items"][0]["scatter"][key]);
+    }
+    assert_eq!(read(&data), original);
+    let expanded = serde_json::to_string(&original.expanded_program()).unwrap();
+    assert_eq!(Program::from_json(&expanded).unwrap().expand().unwrap(), original.expand().unwrap());
 }
 
 #[test]
