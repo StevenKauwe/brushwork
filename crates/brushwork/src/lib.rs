@@ -412,6 +412,11 @@ pub struct Stroke {
     /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
     /// below shows through in broken flecks.
     pub tooth: f32,
+    /// How soft the stroke's sides are: the width in pixels over which each side fades in, from nothing at the
+    /// footprint's edge to full cover inside it. None (the default) is the tool's own margin (about 1-4 px, wider on
+    /// a wider brush). The fade lies inside the stroke's width, so a full-value core needs a width of more than twice
+    /// it. `Dynamics::edge_softness` scales it as it scales the tool's own.
+    pub softness: Option<f32>,
     /// Part of a longer stroke: the bristles it shares with the rest, and whether the brush lands / lifts here.
     pub part: Option<(u32, bool, bool)>,
     /// Where this piece sits along the whole stroke it belongs to (0..1 at its two ends); (0, 1) on its own.
@@ -791,7 +796,7 @@ impl Painting {
             Tool::Knife => (0.0, 1.1 * self.body, 0.8),
         };
         let marks = marks * self.dynamics.bristles;
-        let edge_soft = edge_soft * self.dynamics.edge_softness;
+        let edge_soft = s.softness.unwrap_or(edge_soft) * self.dynamics.edge_softness;
         // the whole stroke's length (a piece of a sweep knows its share of it), and how far in from its ends the
         // bristles touch down and lift off: about a brush width, less on a touch too short to have that much
         let whole_len = (s.len / (s.span.1 - s.span.0).max(1e-3)).max(1.0);
@@ -2459,6 +2464,7 @@ fn paint_form_band(
                     alt: shifted(lit, 0.96, -0.2),
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
+                    softness: None,
                     wet: 0.0,
                     opacity: opacity * 0.95 * e,
                     pickup: 0.08,
@@ -2570,6 +2576,7 @@ fn paint_form_band(
                 alt: own_alt,
                 alt_share: ALT_SHARE,
                 tooth: 0.0,
+                softness: None,
                 wet: 0.0,
                 opacity: opacity * (0.86 + 0.12 * hf(id, 9)) * edge_k,
                 // (a found edge is cut in cleanly; where it is lost the brush drags the neighbour in; deep inside it
@@ -2922,6 +2929,8 @@ pub struct Sweep<'a> {
     /// stands up to it, softly, so a light drag catches ridges and the weave and skips the hollows, and the paint
     /// below shows through in broken flecks.
     pub tooth: f32,
+    /// How soft the stroke's sides are, in pixels (`Stroke::softness`). None (the default): the tool's own.
+    pub softness: Option<f32>,
     pub bend: f32,
     /// The sweep's bristles: its pieces share them, so their marks run on unbroken from one piece to the next.
     /// Two sweeps laid side by side want different ones.
@@ -2950,6 +2959,7 @@ impl<'a> Sweep<'a> {
             wet: 0.0,
             load: 1.0,
             tooth: 0.0,
+            softness: None,
             bend: 0.0,
             ident,
             span: (0.0, 1.0),
@@ -3003,6 +3013,7 @@ pub fn sweep_path(path: &[[f32; 2]], s: &Sweep) -> Vec<Stroke> {
                 wet: s.wet,
                 load: s.load,
                 tooth: s.tooth,
+                softness: s.softness,
                 part: Some((s.ident, j == 0 && s.span.0 <= 0.0, j == last && s.span.1 >= 1.0)),
                 span: (s0 + k * (walked / total), s0 + k * ((walked + l) / total)),
             }
@@ -3058,6 +3069,7 @@ fn sweep(
                     alt,
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
+                    softness: None,
                     wet: 0.0,
                     opacity: opacity * state,
                     pickup,
@@ -4191,6 +4203,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                                 alt: c,
                                 alt_share: ALT_SHARE,
                                 tooth: 0.0,
+                                softness: None,
                                 wet: 0.0,
                                 opacity: 0.98,
                                 pickup: 0.0,
@@ -4234,6 +4247,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                             alt,
                             alt_share: ALT_SHARE,
                             tooth: 0.0,
+                            softness: None,
                             wet: 0.0,
                             opacity: 0.97,
                             pickup: 0.06,
@@ -5904,6 +5918,7 @@ mod tests {
                     alt: [0.3, 0.4, 0.8],
                     alt_share: ALT_SHARE,
                     tooth: 0.0,
+                    softness: None,
                     wet: 0.0,
                     opacity: 0.97,
                     pickup: 0.0,
@@ -6766,6 +6781,7 @@ mod tests {
             alt: [0.94, 0.66, 0.23],
             alt_share: ALT_SHARE,
             tooth: 0.0,
+            softness: None,
             wet: 0.0,
             opacity: 1.0,
             pickup: 1.0,
@@ -7607,6 +7623,50 @@ mod tests {
         let sweep = Sweep { wet: 0.6, ..Sweep::new(Tool::Flat, Width::Even(18.0), [0.5; 3], 1) };
         for s in sweep_path(&[[4.0, 24.0], [92.0, 24.0]], &sweep) {
             p.stroke(&s, None);
+        }
+    }
+
+    /// One flat sweep of `width`, dark on the bare canvas, with `softness`; the painting after it (on the GPU with
+    /// `OIL_TEST_BACKEND=gpu`) and the share of the stroke's colour in each row of column 960, rows 440..640.
+    fn soft_sided(width: f32, softness: Option<f32>, gpu: bool) -> (Painting, Vec<f32>) {
+        let mut p = if gpu { bare() } else { Painting::new() };
+        let ground = p.col[100 * WI + 960];
+        let sweep = Sweep { softness, ..Sweep::new(Tool::Flat, Width::Even(width), [0.1; 3], 7) };
+        for s in sweep_path(&[[700.0, 540.0], [1220.0, 540.0]], &sweep) {
+            p.stroke(&s, None);
+        }
+        let p = done(p);
+        let share = (440..640).map(|y| (ground[0] - p.col[y * WI + 960][0]) / (ground[0] - 0.1)).collect();
+        (p, share)
+    }
+
+    /// How far a side of a soft-sided profile (from soft_sided) takes to go from 10 % to 90 % of its core's share.
+    fn side_10_90(share: &[f32]) -> f32 {
+        let core = share[100];
+        let first = |k: f32| share.iter().position(|&a| a >= k * core).unwrap() as f32;
+        first(0.9) - first(0.1)
+    }
+
+    #[test]
+    fn a_strokes_softness_widens_its_sides_and_keeps_its_core() {
+        // paintings-B22: a soft-sided light on set paint took three strokes; `softness` says it in one. Unset is
+        // the tool's own margin (the pixels of every stroke that doesn't say otherwise); 34 px gives a side about
+        // 20 px wide from 10 % to 90 %, with the same full-value core. With `OIL_TEST_BACKEND=gpu` the GPU lays the
+        // same (Cmd.edge_soft carries it).
+        let _style = styled(Style::DEFAULT);
+        let (_, own) = soft_sided(110.0, None, test_gpu());
+        let (soft_p, soft) = soft_sided(110.0, Some(34.0), test_gpu());
+        let (own_side, soft_side) = (side_10_90(&own), side_10_90(&soft));
+        assert!(own_side <= 4.0, "the flat's own side is {own_side} px");
+        assert!((18.0..=24.0).contains(&soft_side), "a softness of 34 px gives a {soft_side} px side");
+        assert!((soft[100] - own[100]).abs() < 0.02, "the core moved: {} against {}", soft[100], own[100]);
+        let (_, same) = soft_sided(110.0, Some(1.2 + 0.03 * 110.0), test_gpu());
+        assert_eq!(same, own, "softness at the tool's own margin is not the same stroke");
+        if test_gpu() {
+            let (cpu, _) = soft_sided(110.0, Some(34.0), false);
+            let (a, b) = (cpu.lit(), soft_p.lit());
+            let big = a.iter().zip(&b).filter(|(x, y)| x.abs_diff(**y) > 5).count();
+            assert!(big * 100_000 <= a.len(), "{big} values differ by more than 5 levels between the CPU and the GPU");
         }
     }
 

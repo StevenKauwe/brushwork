@@ -1000,7 +1000,7 @@ fn nib_carry_clip_and_brush_settings_reach_the_engine() {
     use brushwork::{Nib, Painting, Picked, Sweep, Tool, Width, sweep_path};
     let item = json!({"stroke":{"seed":28,"tool":"flat","nib":{"width":14,"angle":30,"edge":0.2},
         "path":[[8,18],[35,32],[66,22]],"color":"#ff0000","alt":"#ffff00","carry":"#0000ff",
-        "load":1.5,"opacity":0.9,"pickup":1.5,"bend":0.1,"wet":0.8,"tooth":0.1,"alt_share":0.6,
+        "load":1.5,"opacity":0.9,"pickup":1.5,"bend":0.1,"wet":0.8,"tooth":0.1,"alt_share":0.6,"softness":5,
         "clip":{"points":[[12,12],[50,12],[50,50],[12,50]],"feather":2}}});
     let p = read(&program(json!([item])));
     assert!(matches!(p.expand().unwrap()[0].strokes[0].width, StrokeWidth::Nib(_)));
@@ -1019,6 +1019,7 @@ fn nib_carry_clip_and_brush_settings_reach_the_engine() {
         wet: 0.8,
         tooth: 0.1,
         alt_share: 0.6,
+        softness: Some(5.),
         ..Sweep::new(Tool::Flat, Width::Nib(Nib { width: 14., angle: 30f32.to_radians(), edge: 0.2 }), rgb, 28)
     };
     let mut mask = Vec::new();
@@ -1038,6 +1039,26 @@ fn nib_carry_clip_and_brush_settings_reach_the_engine() {
     let expected = painting.lit();
     assert_ne!(expected, ground);
     assert_eq!(render(&p).unwrap().rgb, expected);
+}
+
+#[test]
+fn softness_is_optional_inherited_and_changes_only_the_strokes_that_set_it() {
+    // paintings-B22. Unset, a stroke keeps the tool's own soft margin and the expanded program writes no softness;
+    // set on a stroke or a named brush, it reaches every stroke that uses it and moves pixels.
+    let plain = program(json!([stroke(), fill()]));
+    let unset = read(&plain);
+    assert!(strokes(&plain).iter().all(|s| s.brush.softness.is_none()));
+    assert!(!serde_json::to_string(&unset.expanded_program()).unwrap().contains("softness"));
+    let mut soft = plain.clone();
+    soft["passes"][0]["items"][0]["stroke"]["softness"] = json!(2.5);
+    soft["brushes"] = json!({"broad":{"tool":"flat","softness":3}});
+    soft["passes"][0]["items"][1]["fill"]["brush"] = json!("broad");
+    let laid = strokes(&soft);
+    assert_eq!(laid[0].brush.softness, Some(2.5));
+    assert!(laid[1..].iter().all(|s| s.brush.softness == Some(3.)));
+    let expanded = read(&soft).expanded_program();
+    assert_eq!(read(&serde_json::to_value(&expanded).unwrap()).expand().unwrap()[0].strokes, laid);
+    assert_ne!(render(&read(&soft)).unwrap().rgb, render(&unset).unwrap().rgb);
 }
 
 #[test]

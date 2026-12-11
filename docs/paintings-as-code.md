@@ -65,6 +65,10 @@ strokes that follow the form and end ragged. Three tools do this:
   dried paint keeps its edge, so wet-into-wet is a lost edge and wet-on-dry is a found one.
 - A fill with `edge: "lost"` thins out across its region's `feather` instead of being cut there.
 - A generator with a `field` and `follow` runs its strokes round, out from, or along a form.
+- A stroke's `softness` fades its sides over that many pixels, on wet or set paint. The fade is inside the width, so
+  keep the width more than twice the softness for a full-value core; the side measures about 0.6 x `softness` from
+  10 % to 90 %. A soft-sided light on set paint is one stroke: a flat 110 px wide at `softness` 34 fades over about
+  20 px and keeps its value in the middle.
 
 **A form turns in value with `carry`, not with rings.** A wet light either keeps its value and keeps a near-crisp
 side, or melts and loses about 40% of its contrast, so neither turns a cheek over the 20-70 px a portrait's planes

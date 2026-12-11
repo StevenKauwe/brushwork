@@ -4,6 +4,10 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `Stroke::softness`, `Sweep::softness` and brushwork-program's brush field `softness` (`Brush::softness`): the width in pixels over
+  which a stroke's sides fade in (paintings-B22). None (the default) keeps the tool's own margin, so there are **no
+  pixel changes** for strokes that do not set it; the GPU lays it too. **Breaking for `Stroke`, `Sweep` and
+  `brushwork_program::Brush` literals without `..`**: add `softness: None`.
 - Broken paint breaks up continuously across the brush instead of into bristle-wide squares (paintings-C11). Each
   bristle used to read its own row of noise, so a dry-brush skip stopped dead at the bristle's side, and each
   bristle's tip ended at its own step: over set paint, at lift-off ends, in a knife's flecks and in a loaded brush's

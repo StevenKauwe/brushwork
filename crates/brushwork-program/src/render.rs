@@ -73,6 +73,7 @@ impl Brushstroke {
             tooth: b.tooth,
             alt_share: b.alt_share,
             bend: b.bend,
+            softness: b.softness,
             ..Sweep::new(b.tool, width, self.color, self.seed)
         };
         let carried;

@@ -42,6 +42,7 @@ impl Names<'_> {
             tooth: fields.tooth.or(base.tooth).unwrap_or(0.),
             alt_share: fields.alt_share.or(base.alt_share).unwrap_or(ALT_SHARE),
             bend: bend.or(base.bend).unwrap_or(0.),
+            softness: fields.softness.or(base.softness),
         })
     }
 }
@@ -74,6 +75,9 @@ fn check_brush<B>(brush: &schema::Brush<B>, bend: Option<f32>, path: &str) -> Re
         {
             return Err(Error::at(&format!("{path}.{field}"), format!("expected {min} to {max}")));
         }
+    }
+    if let Some(soft) = brush.softness {
+        check_number(soft, soft > 0. && soft <= 600., &format!("{path}.softness"), "softness must be greater than 0 and at most 600 px")?;
     }
     Ok(())
 }
@@ -220,6 +224,7 @@ impl From<Brushstroke> for Item {
                 wet: Some(b.wet),
                 tooth: Some(b.tooth),
                 alt_share: Some(b.alt_share),
+                softness: b.softness,
                 bend: Some(b.bend),
             },
         })

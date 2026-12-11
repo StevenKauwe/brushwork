@@ -276,6 +276,8 @@ pub(crate) struct Brush<B = f32> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alt_share: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub softness: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bend: Option<B>,
 }
 

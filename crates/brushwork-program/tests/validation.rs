@@ -132,6 +132,8 @@ fn brush_ranges_and_required_tool() {
         ("alt_share", 1.01),
         ("bend", -2.01),
         ("bend", 2.01),
+        ("softness", 0.0),
+        ("softness", 600.01),
     ] {
         let mut p = example();
         p["brushes"]["unused"][field] = json!(value);
