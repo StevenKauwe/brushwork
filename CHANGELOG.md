@@ -5,6 +5,9 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 ## Unreleased
 
 - brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
+- brushwork-program: generators take a `field` (around, radial, or along or across the region's outline) and
+  `follow` (strokes curve along it); `fill` takes `width_jitter` and `edge: "lost"` (strokes thin out across a
+  feathered outline instead of being cut). Existing programs expand byte for byte as before.
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
@@ -17,6 +20,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 - `tooth`: a dry brush meets an irregular canvas grain (fine tooth, coarser slubs, rougher and smoother patches)
   instead of the lit weave's regular grid, so it breaks into ragged flecks rather than a dotted halftone (pixel changes
   only for strokes with tooth).
+- `Painting::weave_grain` lights the canvas on an irregular grain instead of the thread lattice; brushwork-program
+  turns it on (pixel changes only for program canvases; films and photos keep the lattice).
 - With `keep_wet`, a sweep's overlapping pieces cover a pixel once, so a sweep below full opacity shows no joints;
   brushwork-program always keeps it (pixel changes only for canvases that keep wet paint).
 - `brushwork-kit::marks`: dependency-free, renderer-neutral plans for lightweight bristle strokes, progressive

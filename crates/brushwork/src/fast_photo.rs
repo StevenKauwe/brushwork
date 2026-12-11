@@ -110,6 +110,7 @@ fn new_canvas(canvas: [usize; 2]) -> Painting {
         view: 1.0,
         varnish: crate::VARNISH,
         weave: crate::WEAVE,
+        weave_grain: false,
         body: BODY,
         lean: None,
         coverage: None,

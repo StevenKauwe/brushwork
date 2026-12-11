@@ -151,6 +151,10 @@ fn json_error(input: &str, error: serde_json::Error, root: &str) -> Error {
         }
     }
     for prefix in ["unknown field `", "missing field `", "duplicate field `", "unknown variant `"] {
+        // A string enum's value is already located at its field. An item variant is an object key.
+        if prefix == "unknown variant `" && !fragment.starts_with('{') {
+            continue;
+        }
         if let Some(field) = message.strip_prefix(prefix).and_then(|s| s.split('`').next()) {
             path.push('.');
             path.push_str(field);
@@ -161,7 +165,21 @@ fn json_error(input: &str, error: serde_json::Error, root: &str) -> Error {
 }
 
 fn error_offset(input: &str, error: &serde_json::Error) -> usize {
-    input.split_inclusive('\n').take(error.line().saturating_sub(1)).map(str::len).sum::<usize>() + error.column().saturating_sub(1)
+    let at = input.split_inclusive('\n').take(error.line().saturating_sub(1)).map(str::len).sum::<usize>() + error.column().saturating_sub(1);
+    // A type mismatch can reject a sequence or map by peeking at its opening delimiter.
+    // Serde's position is then the last consumed byte, just before the offending value.
+    let rest = input.as_bytes().get(at + 1..).unwrap_or_default();
+    if let Some((i, byte)) = rest.iter().enumerate().find(|(_, b)| !b.is_ascii_whitespace()) {
+        let prefix = match byte {
+            b'[' => "invalid type: sequence,",
+            b'{' => "invalid type: map,",
+            _ => return at,
+        };
+        if error.to_string().starts_with(prefix) {
+            return at + 1 + i;
+        }
+    }
+    at
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -292,6 +310,91 @@ fn nib<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Nib>, D::Err
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Outline {
+    Along,
+    Across,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FieldSource {
+    Around([f32; 2]),
+    Radial([f32; 2]),
+    Outline(Outline),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Field {
+    #[serde(flatten)]
+    pub source: FieldSource,
+    #[serde(skip_serializing_if = "is_one")]
+    pub squash: f32,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+// An omitted member is optional, but a supplied member must have its JSON type.
+fn supplied<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+// JSON modes are strings. Serde's externally tagged enums would also accept {"lost":null}.
+fn string_mode<'de, T: DeserializeOwned, D: Deserializer<'de>>(deserializer: D) -> Result<T, D::Error> {
+    struct Mode<T>(std::marker::PhantomData<T>);
+    impl<'de, T: DeserializeOwned> de::Visitor<'de> for Mode<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a mode string")
+        }
+        fn visit_str<E: de::Error>(self, value: &str) -> Result<T, E> {
+            T::deserialize(de::value::StrDeserializer::new(value))
+        }
+    }
+    deserializer.deserialize_str(Mode(std::marker::PhantomData))
+}
+
+fn outline<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Outline>, D::Error> {
+    string_mode(deserializer).map(Some)
+}
+
+fn field<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Field>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Sources {
+        #[serde(default, deserialize_with = "supplied")]
+        around: Option<[f32; 2]>,
+        #[serde(default, deserialize_with = "supplied")]
+        radial: Option<[f32; 2]>,
+        #[serde(default, deserialize_with = "outline")]
+        outline: Option<Outline>,
+        #[serde(default, deserialize_with = "supplied")]
+        squash: Option<f32>,
+    }
+    struct FieldObject;
+    impl<'de> de::Visitor<'de> for FieldObject {
+        type Value = Field;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a field object")
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Field, A::Error> {
+            let f = Sources::deserialize(de::value::MapAccessDeserializer::new(map))?;
+            let source = match (f.around, f.radial, f.outline) {
+                (Some(p), None, None) => FieldSource::Around(p),
+                (None, Some(p), None) => FieldSource::Radial(p),
+                (None, None, Some(mode)) if f.squash.is_none() => FieldSource::Outline(mode),
+                (None, None, Some(_)) => return Err(de::Error::custom("squash requires around or radial")),
+                _ => return Err(de::Error::custom("supply exactly one of around, radial and outline")),
+            };
+            Ok(Field { source, squash: f.squash.unwrap_or(1.) })
+        }
+    }
+    deserializer.deserialize_map(FieldObject).map(Some)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Generator {
@@ -309,10 +412,22 @@ pub(crate) struct Generator {
     pub angle: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<Vec<[f32; 3]>>,
+    #[serde(default, deserialize_with = "field", skip_serializing_if = "Option::is_none")]
+    pub field: Option<Field>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub follow: bool,
     #[serde(default)]
     pub angle_jitter: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Edge {
+    #[default]
+    Kept,
+    Lost,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -323,6 +438,10 @@ pub(crate) struct Fill {
     #[serde(flatten)]
     pub fields: Brush,
     pub width: f32,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub width_jitter: f32,
+    #[serde(default, deserialize_with = "string_mode", skip_serializing_if = "is_default")]
+    pub edge: Edge,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spacing: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
