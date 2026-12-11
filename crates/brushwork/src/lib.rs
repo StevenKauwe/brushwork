@@ -2267,6 +2267,8 @@ fn paint_form_band(
             // And it turns in temperature: its lit side towards the key light's hue, its shadow side towards the
             // ambient light's, each scaled to the paint's own value within the RGB range. Darks keep their colour.
             // (As per-channel factors, a sunset haystack's shadow side went pink and near-black boats electric blue.)
+            // A small form, far off or a sliver, is one note of colour: it does not turn (a distant boat's shadow
+            // side went violet).
             let v = lum3(out);
             let at_value = |h: [f32; 3]| {
                 let k = v / lum3(h).max(1e-3);
@@ -2274,7 +2276,7 @@ fn paint_form_band(
             };
             let (key_hue, ambient_hue) = (at_value(sc.l.key), at_value(sc.l.ambient));
             let side = (form_k * across).clamp(-1.0, 1.0);
-            let t = 0.45 * smooth(0.12, 0.35, v);
+            let t = 0.45 * smooth(0.12, 0.35, v) * smooth(30.0 * z, 90.0 * z, thick);
             let (lit, shade) = (0.5 * t * smooth(0.0, -0.8, side), t * smooth(0.0, 0.8, side));
             out = std::array::from_fn(|i| out[i] + (key_hue[i] - out[i]) * lit + (ambient_hue[i] - out[i]) * shade);
         }
@@ -6390,6 +6392,33 @@ mod tests {
             // and 0.106356114763446 and 0.171782732912679 at t = 0.45. The bound is halfway between the closest pair.
             assert!(d.abs() < 0.0615657927146765, "changing the ambient shifted the {} form's mean blue minus red in shadow by {d:.15}", shot.name);
         }
+    }
+
+    #[test]
+    fn a_small_form_keeps_its_colour_in_shadow() {
+        fn boat(r: &mut Rec, _t: f64, _lt: f64) {
+            r.boil("subject");
+            r.paint("subject", &ell_pts(960.0, 540.0, 60.0, 12.0, 32, 0.0), wash(rgb(0x4C5664)));
+        }
+        let film = Film::new("boat", 1.0, vec![Shot::new(0.0, "boat", boat)], "/nonexistent/boat/film");
+        let mean = |ambient| {
+            let light = Lighting { key_dir: [-1.0, 0.0], key_at: None, key: [255.0, 244.0, 222.0], strength: 0.75, ambient, haze: 0.2 };
+            let _style = styled(Style { cast: &["subject"], palette: &[[40.0, 40.0, 40.0], [200.0, 200.0, 200.0]], lighting: Some(light), ..Style::DEFAULT });
+            if test_gpu() {
+                set_backend(Backend::Gpu);
+            }
+            let colour = paint_frame_colour(&film, 0.0, 1);
+            let mut sum = 0.0;
+            for y in 536..=544 {
+                for c in &colour[y * WI + 975..=y * WI + 1005] {
+                    sum += f64::from(c[2]) - f64::from(c[0]);
+                }
+            }
+            sum / (9.0 * 31.0)
+        };
+        let d = mean([60.0, 90.0, 255.0]) - mean([255.0, 140.0, 60.0]);
+        // A far boat, 24 px high. On the Mac CPU, |D| was 0 with the size gate and 0.357748279327987 without it.
+        assert!(d.abs() < 0.178874139663994, "changing the ambient shifted a small form's mean blue minus red in shadow by {d:.15}");
     }
 
     #[test]
