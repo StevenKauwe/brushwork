@@ -41,12 +41,18 @@ fn hf(a: u32, b: u32) -> f32 {
     return f32(h32((a * 0x9E3779B1u) ^ h32(b + 0x85EBCA6Bu)) >> 8u) / 16777216.0;
 }
 fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    return noise_d(x, y, seed).x;
+}
+// value noise and its derivatives along x and y (noise_d in lib.rs)
+fn noise_d(x: f32, y: f32, seed: u32) -> vec3<f32> {
     let ix = floor(x);
     let iy = floor(y);
     let tx = x - ix;
     let ty = y - iy;
     let sx = tx * tx * (3.0 - 2.0 * tx);
     let sy = ty * ty * (3.0 - 2.0 * ty);
+    let dsx = 6.0 * tx * (1.0 - tx);
+    let dsy = 6.0 * ty * (1.0 - ty);
     let s = seed * 977u;
     let xi = i32(ix);
     let yi = i32(iy);
@@ -56,11 +62,17 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
     let g11 = hf(u32(xi + 1) ^ s, u32(yi + 1));
     let a = g00 + (g10 - g00) * sx;
     let b = g01 + (g11 - g01) * sx;
-    return a + (b - a) * sy;
+    return vec3<f32>(a + (b - a) * sy, ((g10 - g00) + (g11 - g01 - g10 + g00) * sy) * dsx, (b - a) * dsy);
 }
 fn smoothk(a: f32, b: f32, x: f32) -> f32 {
     let t = clamp((x - a) / (b - a), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+// smoothk for an x that changes by dx per pixel: the fade is kept at least 1.5 px wide (smooth_aa in lib.rs)
+fn smooth_aa(a: f32, b: f32, x: f32, dx: f32) -> f32 {
+    let c = 0.5 * (a + b);
+    let h = max(0.5 * (b - a), 0.75 * dx);
+    return smoothk(c - h, c + h, x);
 }
 
 // the shape mask's value at a pixel (-1 outside its box); masks are stored in 16 x 16 blocks: 0 all outside, 1 all
@@ -181,9 +193,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
         let tt = 2.0 * t - 1.0;
         let big = smoothk(28.0, 80.0, s.width / s.z);
         let round = (0.38 + 0.9 * big) * (tt * tt) * s.end_w;
-        let land_at = max((0.06 + 0.38 * r5) * s.end_w + slant + round, 0.0) / s.whole_len;
-        let dry_at = 1.0 - max((0.30 + 0.85 * (1.0 - r1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
-        let landed = smoothk(land_at, land_at + (0.25 + 0.35 * r2) * s.end_w / s.whole_len, whole) * 1.0;
+        // each bristle's tips blend into its neighbour's across the bristle
+        let bn = u32(b + 1);
+        let n1 = hf(s.id, bn);
+        let n2 = hf(s.id ^ 0x55u, bn);
+        let n5 = hf(s.id ^ 0x77u, bn);
+        let weight = smoothk(0.0, 1.0, across - f32(b));
+        let land_b = max((0.06 + 0.38 * r5) * s.end_w + slant + round, 0.0) / s.whole_len;
+        let land_n = max((0.06 + 0.38 * n5) * s.end_w + slant + round, 0.0) / s.whole_len;
+        let land_at = land_b + weight * (land_n - land_b);
+        let end_b = 1.0 - max((0.30 + 0.85 * (1.0 - r1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
+        let end_n = 1.0 - max((0.30 + 0.85 * (1.0 - n1)) * s.end_w - slant + round, 0.18 * s.end_w) / s.whole_len;
+        let dry_at = end_b + weight * (end_n - end_b);
+        let landing = 0.25 + 0.35 * (r2 + weight * (n2 - r2));
+        let landed = smoothk(land_at, land_at + landing * s.end_w / s.whole_len, whole) * 1.0;
         let lift_k = 1.0 - smoothk(dry_at - 0.10 * s.end_w / s.whole_len, dry_at + 0.12 * s.end_w / s.whole_len, whole);
         var m_k = 1.0;
         if (s.mask_w > 0u) {
@@ -221,12 +244,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
         let dry_k = smoothk(dry_at - min(0.18, 2.5 * s.width / s.whole_len), dry_at, whole);
         var skip = 0.0;
         if (dry_k != 0.0) {
-            skip = dry_k * (0.35 + 0.65 * noise(ua / (5.0 * s.z) + 37.0 * r3, f32(b) * 3.7, s.id ^ 9u));
+            skip = dry_k * (0.35 + 0.65 * noise(ua / (10.0 * s.z), across, s.id ^ 9u));
         }
         let side = smoothk(0.0, s.edge_soft, half - abs(v));
         var a = landed * side * (1.0 - smoothk(0.45, 0.8, skip)) * lift_k * 1.0;
         if (s.tool == 3u) {
-            a = a * smoothk(0.25, 0.45, noise(ua / (7.0 * s.z), v / (2.5 * s.z), s.id ^ 77u) + 0.35 * (1.0 - whole));
+            let kd = noise_d(ua / (14.0 * s.z), v / (2.5 * s.z), s.id ^ 77u);
+            a = a * smooth_aa(0.25, 0.45, kd.x + 0.35 * (1.0 - whole), length(vec2<f32>(kd.y / (14.0 * s.z), kd.z / (2.5 * s.z))));
         }
         a = a * m_k;
         if (a <= 0.004) {
