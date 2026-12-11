@@ -200,6 +200,13 @@ form. No detail below the stroke: a poppy is one dab. No colour the reference ha
   photographed cypress's darkest tenth (L* 12) is below any oil masstone and comes from the photograph's relief
   shadows and varnish: key the darks as low as the paint goes and keep the values above them in step (ledger
   paintings-C9, resolved as data; the remainder is the photograph).
+- **Deep golds and dark yellows.** Use `yellow ochre deep (masstone)` where the wheat goes dark and stays yellow. It
+  is a modern full-strength ochre drawdown standing in for the natural yellow ochre his palette documents, not his
+  tube. With chrome yellow and a little `viridian (masstone)` it holds b* +36 at about L* 50, where the light-end
+  ochre with Prussian blue falls to b* +32.
+  His deepest orange in the wheat (about L* 42 at b* +40) stays out of reach: at his hue the palette's darkest is
+  about L* 45 at b* +26. Documented paints don't explain the rest; the photograph's aged varnish and lighting are the
+  likely causes, unverified without measured physical mixtures (ledger van-gogh-C2, closed as data).
 - **The weave.** Above about 0.02 the canvas lights as a regular diagonal hatch (ledger paintings-C8, being fixed).
 - **Faded colour.** The engine paints a colour as it is mixed; the reference shows his lakes faded. The profile paints
   the faded state, because that is what is measured.
