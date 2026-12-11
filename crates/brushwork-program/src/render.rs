@@ -24,7 +24,7 @@ pub struct Frame {
     pub rgb: Vec<u8>,
 }
 
-fn canvas(program: &Program, ground: [f32; 3]) -> Painting {
+pub(crate) fn canvas(program: &Program, ground: [f32; 3]) -> Painting {
     let c = &program.canvas;
     let mut painting = Painting::with_size(c.width, c.height, ground);
     painting.weave = c.weave;
@@ -57,7 +57,7 @@ impl Brushstroke {
         self.lay_masked(painting, mask.as_ref(), Some(light))
     }
 
-    fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>, light: Option<PieceLight<'_>>) -> usize {
+    pub(crate) fn lay_masked(&self, painting: &mut Painting, mask: Option<&Mask>, light: Option<PieceLight<'_>>) -> usize {
         let width = match &self.width {
             StrokeWidth::Even(w) => Width::Even(*w),
             StrokeWidth::Points(ws) => Width::Points(ws),

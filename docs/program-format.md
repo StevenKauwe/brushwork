@@ -166,6 +166,7 @@ brushwork-program expand program.json
 brushwork-program render program.json out.png
 brushwork-program render program.json out.png --passes passes --reveal reveal --frames 12
 brushwork-program sheet program.json sheet.png --height 240
+brushwork-program lint program.json --focus 350,200,820,810
 ```
 
 `expand` prints a complete, pretty-printed program. All items become explicit strokes, with hex colours, concrete brush settings and inline clips. The three name maps are empty. The title, notes, canvas and pass structure are preserved. Rendering this JSON gives the same RGB bytes as the source on the same target.
@@ -173,6 +174,8 @@ brushwork-program sheet program.json sheet.png --height 240
 `render` writes an 8-bit RGB PNG. Its one line of JSON reports `brushstrokes`, engine `pieces`, `passes`, `width`, `height`, `render_ms` (elapsed milliseconds for expansion, laying and lighting), `rgb_sha256` (SHA-256 of the raw row-major RGB bytes) and the compile-time `target` triple. The optional pass directory receives `01-<name>.png`, `02-<name>.png` and so on. Slashes, backslashes and control characters in names become underscores.
 
 `--reveal` takes a directory and requires `--frames N` with positive N. Frame k shows the canvas after `ceil(k × brushstrokes / N)` strokes. Files start at `frame-001.png` and the last equals the final canvas. Counts may repeat when N exceeds the stroke count. An empty painting shows its ground in every frame.
+
+`lint` lays the program as `render` does, writes no image, and warns where it breaks a rule in [principles.md](principles.md): a light laid at `wet` up to 0.4 into open paint at least 20 L* darker, over at least a third of its footprint, that lands at least 5 L* below its own colour and still shows in the finished painting (`light-into-open-dark`); the lightest quarter of the paint (by its colour's L*) less than 1.5 times as thick as the darkest quarter, measured inside `--focus` when one is given, or the focus less than 1.5 times as thick as the rest (`thickness-inverted`); a `carry` stroke at least 12 px wide whose colour steps by more than ΔE 3 from one piece to the next (`carry-rungs`). `--focus` takes a region name or a box `x0,y0,x1,y1`. Each warning names the item (`passes[3].items[12]`), a position, a suggested fix, that fix's risk and the principle; `--json` prints the same as JSON with the thickness ratios. It always exits 0: its warnings are advice.
 
 `sheet` places one scaled image per pass from left to right, preserving aspect ratio and separating panels with 8 px of the resolved ground colour. Height defaults to 240 px and must be a positive integer. A sheet needs at least one pass.
 

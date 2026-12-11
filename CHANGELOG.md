@@ -4,6 +4,13 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- brushwork-program: `lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]` warns where a program
+  breaks a principle in the new docs/principles.md (the critical techniques, each with its values and evidence):
+  lights laid wet into open darker paint that still show dissolved, lights or the focus no thicker than the darks or
+  the rest, and broad `carry` strokes whose points are far enough apart to print rungs. It lays the program as
+  `render` does and reads the engine's paint state; each warning names a suggested fix and that fix's risk, and it
+  always exits 0. Additive: **no pixel changes** (the seven standard hash frames and the eight paintings render
+  byte-identically). `brushwork_program::lint`, `Focus`, `Report`, `Finding` and `Thickness` are new public items.
 - A stroke's colour lanes fade into each other instead of meeting in hard steps (paintings-C11b). Each bristle's own
   colour (its share of the second colour, its pick-up, its tone and its wet mix) changed in one step at the bristle's
   side, so on a stroke laid at a shallow angle the lanes met the pixel grid as bristle-wide stairs along the stroke's

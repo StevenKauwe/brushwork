@@ -6,8 +6,9 @@ use std::{
 };
 
 use crate::{
-    Error, Program,
+    Error, Focus, Program,
     color::{Palette, bytes},
+    lint::lint,
     render::render_frames,
 };
 use image::{ColorType, ImageFormat, RgbImage, imageops};
@@ -15,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 type CliResult = Result<(), Box<dyn std::error::Error>>;
 
-const USAGE: &str = "usage: brushwork-program render <program.json> <out.png> [--passes <dir>] [--reveal <dir> --frames N]\n       brushwork-program expand <program.json>\n       brushwork-program sheet <program.json> <out.png> [--height H]";
+const USAGE: &str = "usage: brushwork-program render <program.json> <out.png> [--passes <dir>] [--reveal <dir> --frames N]\n       brushwork-program expand <program.json>\n       brushwork-program sheet <program.json> <out.png> [--height H]\n       brushwork-program lint <program.json> [--focus <region> | --focus x0,y0,x1,y1] [--json]";
 
 fn positive(s: &OsString, flag: &str) -> Result<usize, Error> {
     s.to_str().and_then(|v| v.parse().ok()).filter(|&n| n > 0).ok_or_else(|| Error::at(flag, "expected a positive integer"))
@@ -36,6 +37,7 @@ pub fn run_cli() -> CliResult {
         (Some("render"), [out, options @ ..]) => render_png(&program, Path::new(out), options)?,
         (Some("sheet"), [out]) => sheet(&program, Path::new(out), 240)?,
         (Some("sheet"), [out, flag, height]) if flag == "--height" => sheet(&program, Path::new(out), u32::try_from(positive(height, "--height")?)?)?,
+        (Some("lint"), options) => lint_program(&program, options)?,
         _ => return Err(USAGE.into()),
     }
     Ok(())
@@ -139,5 +141,49 @@ fn sheet(p: &Program, out: &Path, height: u32) -> CliResult {
         },
     )?;
     png(out, &sheet, width, height)?;
+    Ok(())
+}
+
+fn focus(value: &OsString) -> Result<Focus, Error> {
+    let text = value.to_str().ok_or_else(|| Error::at("--focus", "expected a region name or x0,y0,x1,y1"))?;
+    let numbers: Vec<f32> = text.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    match numbers[..] {
+        [x0, y0, x1, y1] if text.split(',').count() == 4 && x0 < x1 && y0 < y1 => Ok(Focus::Box([x0, y0, x1, y1])),
+        _ if text.contains(',') => Err(Error::at("--focus", "expected x0,y0,x1,y1 with x0 < x1 and y0 < y1")),
+        _ => Ok(Focus::Region(text.to_owned())),
+    }
+}
+
+// Advice only: the lint reports and exits 0 whatever it finds.
+fn lint_program(p: &Program, options: &[OsString]) -> CliResult {
+    let (mut focus_at, mut json) = (None, false);
+    let mut rest = options.iter();
+    while let Some(flag) = rest.next() {
+        match (flag.to_str(), rest.as_slice().first()) {
+            (Some("--focus"), Some(value)) if focus_at.is_none() => {
+                focus_at = Some(focus(value)?);
+                rest.next();
+            }
+            (Some("--json"), _) if !json => json = true,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let report = lint(p, focus_at.as_ref())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    let t = &report.thickness;
+    match t.focus_over_rest {
+        Some(f) => println!("thickness: lights/darks {:.2}, focus/rest {f:.2}", t.light_over_dark),
+        None => println!("thickness: lights/darks {:.2}", t.light_over_dark),
+    }
+    if report.findings.is_empty() {
+        println!("no findings");
+    }
+    for f in &report.findings {
+        println!("warning: {} at {} near ({:.0}, {:.0}): {}", f.rule, f.at, f.near[0], f.near[1], f.message);
+        println!("  suggested: {}\n  risk: {}\n  see {}", f.fix, f.risk, f.principle);
+    }
     Ok(())
 }

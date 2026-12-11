@@ -5,6 +5,7 @@ mod cli;
 mod color;
 mod expand;
 mod generate;
+mod lint;
 mod region;
 mod render;
 mod schema;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "cli")]
 #[doc(hidden)]
 pub use cli::run_cli;
+pub use lint::{Finding, Focus, Report, Thickness, lint};
 pub use region::Region;
 pub use render::{Frame, Rendered, render, render_with};
 pub use schema::Program;

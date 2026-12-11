@@ -4,6 +4,9 @@ A painting here is a program: a list of brushstrokes, laid in passes, that Brush
 on the same build. This page is the method for making one from a reference, for any painter. What is particular to a
 painter (ground, palette, brushes, the order of passes, what to leave undone) lives in a **handling profile**
 (`docs/handling/<painter>.json`) and its lesson (`docs/handling/<painter>.md`), never here and never in the engine.
+The critical techniques themselves (the value and thickness plans, edges, mixing, layering, strokes, judging) are
+on one page, [principles.md](principles.md), with their values and evidence; `brushwork-program lint` warns where a
+program breaks them.
 
 The two tools:
 
@@ -33,10 +36,13 @@ Write down, in the program's `notes` or your decision record:
    failures are here.
 3. **The colour families**: the few colour families and their temperature contrasts. Sample a colour from the
    reference only to start a mixture; then name it after the pigments the profile allows. Most references are far
-   greyer than a first mixture: greys come from a complement in the mix (a little red in a green, orange in a blue),
-   not from black.
+   greyer than a first mixture. In the impressionist profiles greys come from a complement in the mix (a little red
+   in a green, orange in a blue), not from black; the Dutch and Courbet profiles use black on purpose
+   ([principles.md § Colour mixing](principles.md#colour-mixing)).
 4. **The handling**: from the profile and the reference itself, which marks each area wants (long level pulls, dabs,
    dry drags, wet blends), their size relative to the canvas, and where the ground shows.
+5. **The thickness plan**: where the paint stands up (the lights, the focus) and where it stays thin (darks,
+   background), as `load` per brush ([principles.md § Thickness plan](principles.md#thickness-plan), and its limits).
 
 ## 1 · Plan in passes
 
@@ -82,22 +88,9 @@ grading from the light into the shadow along its path (`carry`, with `pickup` ab
 - Vary their length and direction, and let the shadow planes cut across them: one family of evenly spaced curves
   reads as combed.
 
-**A plane that must hold its value goes in at `wet` 0.3 or less.** Laid wet into an open middle tone, a plane mixes
-toward it: probed with a dark at L* 30 into a middle at L* 49 (load 0.8), the plane's core reached L* 32.8 at wet 0.3,
-34.6 at 0.5 and 39.5 at 0.8 (30.4 dry). Each further 0.1 of wet costs about 2 L* for a softer edge. Lay the plane
-at 0.3 for its value, then lose the edge that should be lost with a wet half-tone laid after it.
-
-That probe laid a dark into a middle tone. A light laid wet into open darker paint is another case: the dark wins the
-Kubelka-Munk mix, so the light dissolves even at low wet. A flesh light at L* 71 laid at `wet` 0.25 into an open
-shadow at L* 33 landed at L* 55 (wet 0.15-0.3 into an open middle-dark lose it the same way); at `wet` 0 it held 71
-(The Milkmaid). Into an open half-tone a light at wet 0.35 softens and holds. Lay a light on a dark at `wet` 0, or on
-a pass with `"dry": true`.
-
-**A soft side takes three strokes.** No single stroke softens its own side on dried paint: every tool keeps a 2-3 px
-side, and `wet` has nothing open to melt into. Where a light turns softly into shadow, lay a half-tone open over the
-set dark, the light into it at `wet` about 0.35, then a narrow crest of the light at wet 0. On a flesh shadow at L* 26
-that gave a 22 px soft side with the light at full value (L* 69); the light at wet 0.35 alone lands about 7 L* low,
-and halos of wider semi-opaque strokes soften in visible steps.
+**Planes, lights on darks and soft sides**: see [principles.md § Edges](principles.md#edges). A plane that must
+hold its value goes in at `wet` 0.3 or less; a light laid wet into open darker paint dissolves; a soft side on set
+paint takes three strokes.
 
 **A small feature is pulls clipped to its traced shape, not separate leaves.** A leaf tapers to points at both ends
 and keeps a crisp side at low wet, so small neighbouring planes (a nostril's wedge, two lips) part into blobs,
@@ -128,9 +121,9 @@ scattered ones cannot.
 - A `fill` keeps a cell only if the cell's centre is inside its region, and its cells jitter. Run a region past the
   canvas edge where the paint should reach it. For a lay-in that covers, use `spacing` about 0.45 x `width` and a
   load about 0.6, or two coats with different seeds.
-- Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
-  Lay lights over a pass with `"dry": true`, or with `wet` 0. Wet touches also spread wider than their width (the
-  melt), so a small wet mark swells a little: check small marks at 1:1.
+- Paint laid with `wet` above 0 over paint that is still open mixes into it ([principles.md § Edges](principles.md#edges)).
+  Wet touches also spread wider than their width (the melt), so a small wet mark swells a little: check small marks
+  at 1:1.
 - A knife slab ends round, landing and lifting on a slanted curve. For a plane cut off straight, as a knife leaves a
   rock face, give it `end`: 0 cuts both ends square, an angle up to 60 degrees cuts them obliquely and parallel. No
   clip polygon per slab is needed. The cut takes about `tan(end) x width` of the slab's length, so keep slabs longer
