@@ -30,11 +30,11 @@ impl Default for Options {
 
 #[derive(Debug, Serialize)]
 pub struct Report {
-    /// Convenience weighted mean. Colour, value and handling are the evidence.
-    pub overall: f64,
     pub colour: f64,
     pub value: f64,
     pub handling: f64,
+    /// Convenience weighted geometric mean. Colour, value and handling are the evidence.
+    pub overall: f64,
     pub delta_e_mean: f64,
     /// Nearest-rank 90th percentile of the viewed pixel differences.
     pub delta_e_p90: f64,
@@ -65,24 +65,26 @@ pub struct Cell {
     pub coherence_paint: f64,
     pub scale_ref: usize,
     pub scale_paint: usize,
-    /// Equal zero energies give 1. Positive energy over zero gives infinity (JSON null).
-    pub busy_ratio: f64,
+    /// Painting-to-reference ratio of fine lightness amplitudes. Two zero amplitudes give 1. Positive over zero gives infinity (JSON null).
+    pub texture_ratio: f64,
+    pub variety_ref: f64,
+    pub variety_paint: f64,
     pub handling: f64,
     pub hints: Vec<String>,
 }
 
 impl Cell {
-    fn hints(&self, d_dir: f64) -> Vec<String> {
+    fn hints(&self, d_dir: f64, variety_ratio: f64) -> Vec<String> {
         let mut hints = Vec::new();
         let dl = self.l_paint - self.l_ref;
-        if dl.abs() > 6.0 {
+        if dl.abs() > 5.0 {
             let change = if dl > 0.0 { "lighter" } else { "darker" };
             hints.push(format!("{change} than the reference by {:.0} L*", dl.abs()));
         }
-        if self.b_diff.abs() > 6.0 {
+        if self.b_diff.abs() > 4.0 {
             hints.push(if self.b_diff > 0.0 { "warmer" } else { "cooler" }.into());
         }
-        if self.a_diff.abs() > 6.0 {
+        if self.a_diff.abs() > 4.0 {
             hints.push(if self.a_diff > 0.0 { "redder" } else { "greener" }.into());
         }
         if d_dir > 0.25 {
@@ -91,10 +93,15 @@ impl Cell {
         if self.scale_ref != self.scale_paint {
             hints.push(if self.scale_paint > self.scale_ref { "marks coarser" } else { "marks finer" }.into());
         }
-        if self.busy_ratio > 1.6 {
+        if self.texture_ratio > 1.6 {
             hints.push("busier".into());
-        } else if self.busy_ratio < 0.6 {
+        } else if self.texture_ratio < 0.6 {
             hints.push("smoother".into());
+        }
+        if variety_ratio < 0.6 {
+            hints.push("fewer hues".into());
+        } else if variety_ratio > 1.6 {
+            hints.push("more hues".into());
         }
         hints
     }
@@ -116,6 +123,10 @@ fn cell_means(pixels: &[[f64; 3]], cell_ids: &[usize], counts: &[usize]) -> Vec<
 fn hex(rgb: [f64; 3]) -> String {
     let [r, g, b] = rgb.map(|v| v.round() as u8);
     format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+pub(crate) fn overall(colour: f64, value: f64, handling: f64) -> f64 {
+    colour.powf(0.30) * value.powf(0.25) * handling.powf(0.45)
 }
 
 /// Compare two sRGB images at the painting's aspect ratio and viewing distance.
@@ -180,6 +191,8 @@ fn measure(reference: &RgbImage, painting: &RgbImage, options: &Options, diagnos
     let lightness_offset = paint_l.iter().zip(&ref_l).map(|(p, r)| p - r).sum::<f64>() / n as f64;
     let ref_marks = handling::marks(&ref_l, w as usize, &cell_ids, &counts);
     let paint_marks = handling::marks(&paint_l, w as usize, &cell_ids, &counts);
+    let ref_variety = handling::colour_variety(&ref_lab, &cell_ids, &counts);
+    let paint_variety = handling::colour_variety(&paint_lab, &cell_ids, &counts);
     let ref_lab = cell_means(&ref_lab, &cell_ids, &counts);
     let paint_lab = cell_means(&paint_lab, &cell_ids, &counts);
     let ref_rgb = cell_means(&ref_rgb, &cell_ids, &counts);
@@ -189,7 +202,8 @@ fn measure(reference: &RgbImage, painting: &RgbImage, options: &Options, diagnos
     for (i, &count) in counts.iter().enumerate() {
         let r = &ref_marks[i];
         let p = &paint_marks[i];
-        let (d_dir, busy_ratio, handling) = r.compare(p);
+        let variety_ratio = paint_variety[i] / ref_variety[i];
+        let (d_dir, texture_ratio, handling) = r.compare(p, variety_ratio);
         let delta_e = cell_delta[i] / count as f64;
         let mut cell = Cell {
             col: i as u32 % cols,
@@ -207,23 +221,24 @@ fn measure(reference: &RgbImage, painting: &RgbImage, options: &Options, diagnos
             coherence_paint: p.coherence,
             scale_ref: r.scale(),
             scale_paint: p.scale(),
-            busy_ratio,
+            texture_ratio,
+            variety_ref: ref_variety[i],
+            variety_paint: paint_variety[i],
             handling,
             hints: Vec::new(),
         };
-        cell.hints = cell.hints(d_dir);
+        cell.hints = cell.hints(d_dir, variety_ratio);
         ranks.push((((-delta_e / 10.0).exp() + handling) / 2.0, i));
         cells.push(cell);
     }
     ranks.sort_by(|a, b| a.0.total_cmp(&b.0));
     let worst = ranks.iter().take(5).map(|&(_, i)| format!("{},{}", cells[i].col, cells[i].row)).collect();
     let handling = cells.iter().map(|c| c.handling).sum::<f64>() / cells.len() as f64;
-    let overall = 0.4 * colour + 0.3 * value + 0.3 * handling;
     Ok(Report {
-        overall,
         colour,
         value,
         handling,
+        overall: overall(colour, value, handling),
         delta_e_mean,
         delta_e_p90,
         lightness_offset,

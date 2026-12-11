@@ -5,7 +5,7 @@ pub(crate) struct Marks {
     orientation: [f64; 12],
     pub coherence: f64,
     bands: [f64; 5],
-    total: f64,
+    fine: f64,
 }
 
 fn orientations(smooth: &[f64], width: usize, cell_ids: &[usize], cells: &mut [Marks]) {
@@ -55,10 +55,24 @@ pub(crate) fn marks(lightness: &[f64], width: usize, cell_ids: &[usize], counts:
         cell.orientation = if weight == 0.0 { [1.0 / 12.0; 12] } else { cell.orientation.map(|v| v / weight) };
         cell.coherence /= n as f64;
         cell.bands = cell.bands.map(|v| v / n as f64);
-        cell.total = cell.bands.iter().sum();
-        cell.bands = if cell.total == 0.0 { [0.2; 5] } else { cell.bands.map(|v| v / cell.total) };
+        cell.fine = cell.bands[0] + cell.bands[1];
+        let band_sum: f64 = cell.bands.iter().sum();
+        cell.bands = if band_sum == 0.0 { [0.2; 5] } else { cell.bands.map(|v| v / band_sum) };
     }
     cells
+}
+
+/// Effective number of chroma bins in each cell of the unfiltered Lab image.
+pub(crate) fn colour_variety(lab: &[[f64; 3]], cell_ids: &[usize], counts: &[usize]) -> Vec<f64> {
+    let mut bins: Vec<_> = lab.iter().zip(cell_ids).map(|(&[_, a, b], &id)| (id, (a / 3.0).floor() as i16, (b / 3.0).floor() as i16)).collect();
+    bins.sort_unstable();
+    let mut entropy = vec![0.0; counts.len()];
+    for bin in bins.chunk_by(|a, b| a == b) {
+        let id = bin[0].0;
+        let p = bin.len() as f64 / counts[id] as f64;
+        entropy[id] -= p * p.ln();
+    }
+    entropy.into_iter().map(f64::exp).collect()
 }
 
 fn circular_emd(a: &[f64; 12], b: &[f64; 12]) -> f64 {
@@ -93,15 +107,14 @@ impl Marks {
         self.bands.iter().position(|&v| v == peak).unwrap()
     }
 
-    /// Returns the coherence-weighted direction distance, energy ratio and handling score.
-    pub fn compare(&self, paint: &Self) -> (f64, f64, f64) {
+    /// Returns the coherence-weighted direction distance, fine texture amplitude ratio and handling score.
+    pub fn compare(&self, paint: &Self, variety_ratio: f64) -> (f64, f64, f64) {
         let d_dir = circular_emd(&self.orientation, &paint.orientation).min(1.0) * (self.coherence + paint.coherence) / 2.0;
         let d_scale = (0.5 * self.bands.iter().zip(paint.bands).map(|(r, p)| (r - p).abs()).sum::<f64>()).min(1.0);
-        // Two flat cells have equal busyness. A positive energy over zero is
-        // infinite, which serde_json represents as null in the numeric report.
-        let ratio = if self.total == paint.total { 1.0 } else { paint.total / self.total };
-        let d_busy = (ratio.ln().abs() / 4.0_f64.ln()).min(1.0);
-        (d_dir, ratio, 1.0 - (0.4 * d_dir + 0.3 * d_scale + 0.3 * d_busy))
+        let texture_ratio = if self.fine == paint.fine { 1.0 } else { (paint.fine / self.fine).sqrt() };
+        let d_texture = texture_ratio.log(4.0).abs().min(1.0);
+        let d_variety = variety_ratio.log(4.0).abs().min(1.0);
+        (d_dir, texture_ratio, 1.0 - (0.25 * d_dir + 0.15 * d_scale + 0.30 * d_texture + 0.30 * d_variety))
     }
 }
 

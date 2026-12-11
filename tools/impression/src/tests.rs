@@ -15,10 +15,17 @@ fn identity_preserves_all_three_scores_and_has_zero_pixel_difference() {
     let flat = RgbImage::from_pixel(37, 41, Rgb([140, 120, 80]));
     for image in [scene, flat] {
         let report = compare(&image, &image, &Options::default()).unwrap();
-        assert_eq!((report.colour, report.value, report.handling), (1.0, 1.0, 1.0));
+        assert_eq!((report.colour, report.value, report.handling, report.overall), (1.0, 1.0, 1.0, 1.0));
         assert_eq!((report.delta_e_mean, report.delta_e_p90, report.lightness_offset), (0.0, 0.0, 0.0));
-        assert!(report.cells.iter().all(|c| c.delta_e == 0.0 && c.busy_ratio == 1.0 && c.hints.is_empty()));
+        assert!(report.cells.iter().all(|c| c.delta_e == 0.0 && c.texture_ratio == 1.0 && c.variety_paint == c.variety_ref && c.hints.is_empty()));
     }
+}
+
+#[test]
+fn any_zero_component_gives_zero_overall() {
+    assert_eq!(overall(1.0, 1.0, 0.0), 0.0);
+    assert_eq!(overall(1.0, 0.0, 1.0), 0.0);
+    assert_eq!(overall(0.0, 1.0, 1.0), 0.0);
 }
 
 #[test]
@@ -40,7 +47,7 @@ fn optical_mixture_approaches_the_linear_light_average_at_a_distance() {
     assert!(far < 2.0 && plain > 15.0 && near > far, "far {far}, near {near}, unfiltered {plain}");
 }
 
-fn short_strokes() -> RgbImage {
+fn stroke_scene(dabs: usize, mix_ink: impl Fn(Rgb<u8>, u32, u32) -> Rgb<u8>) -> RgbImage {
     // Draw at the working resolution so that three pixels span 3/768 of the canvas.
     let (w, h) = (768, 512);
     let mut scene = RgbImage::from_fn(w, h, |x, y| {
@@ -52,14 +59,13 @@ fn short_strokes() -> RgbImage {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         (seed >> 32) as u32
     };
-    for _ in 0..950 {
+    for _ in 0..dabs {
         let (x, y) = (random() % w, random() % h);
         let length = 2 * (6 + random() % 10);
         let thickness = 2 * (1 + random() % 2);
         let angle = f64::from(random()) / f64::from(u32::MAX) * std::f64::consts::TAU;
         let (dy, dx) = angle.sin_cos();
-        let change = (10 + random() % 8) as i32 * if random().is_multiple_of(2) { 1 } else { -1 };
-        let ink = Rgb(scene.get_pixel(x, y).0.map(|v| (i32::from(v) + change).clamp(0, 255) as u8));
+        let ink = mix_ink(*scene.get_pixel(x, y), random(), random());
         for k in 0..length {
             for t in 0..thickness {
                 let px = x as i32 + (f64::from(k) * dx - f64::from(t) * dy).round() as i32;
@@ -71,6 +77,25 @@ fn short_strokes() -> RgbImage {
         }
     }
     scene
+}
+
+fn short_strokes() -> RgbImage {
+    stroke_scene(950, |base, strength, sign| {
+        let change = (10 + strength % 8) as i32 * if sign.is_multiple_of(2) { 1 } else { -1 };
+        Rgb(base.0.map(|v| (i32::from(v) + change).clamp(0, 255) as u8))
+    })
+}
+
+// Eight sRGB inks with L* between 63 and 68 before jitter.
+const DAB_COLOURS: [[u8; 3]; 8] =
+    [[222, 133, 153], [183, 146, 208], [137, 152, 211], [107, 172, 178], [132, 168, 106], [179, 165, 96], [221, 148, 99], [202, 142, 181]];
+
+fn broken_colour() -> RgbImage {
+    stroke_scene(6000, |_, choice, noise| {
+        let base = DAB_COLOURS[choice as usize % DAB_COLOURS.len()];
+        let jitter = noise.to_le_bytes();
+        Rgb(std::array::from_fn(|c| base[c].saturating_add_signed((jitter[c] % 11) as i8 - 5)))
+    })
 }
 
 fn shift_fixture() -> &'static (RgbImage, Report) {
@@ -105,20 +130,84 @@ fn rotating_stripes_changes_the_mark_direction() {
     }
 }
 
+fn gaussian_blur(scene: &RgbImage, sigma: f64) -> RgbImage {
+    let channels = [0, 1, 2].map(|c| {
+        let samples: Vec<_> = scene.pixels().map(|p| f64::from(p[c])).collect();
+        filter::gaussian(&samples, scene.width() as usize, sigma)
+    });
+    RgbImage::from_fn(scene.width(), scene.height(), |x, y| {
+        let i = (y * scene.width() + x) as usize;
+        Rgb(std::array::from_fn(|c| channels[c][i].round() as u8))
+    })
+}
+
 #[test]
 fn blurring_strokes_reduces_handling_and_gives_a_smoother_hint() {
     let (scene, shift) = shift_fixture();
-    let channels = [0, 1, 2].map(|c| {
-        let samples: Vec<_> = scene.pixels().map(|p| f64::from(p[c])).collect();
-        filter::gaussian(&samples, scene.width() as usize, 4.0)
-    });
-    let blurred = RgbImage::from_fn(scene.width(), scene.height(), |x, y| {
-        let i = (y * scene.width() + x) as usize;
-        Rgb(std::array::from_fn(|c| channels[c][i].round() as u8))
-    });
-    let r = compare(scene, &blurred, &Options::default()).unwrap();
+    let r = compare(scene, &gaussian_blur(scene, 4.0), &Options::default()).unwrap();
     assert!(r.colour > 0.85 && shift.handling - r.handling >= 0.15, "colour {}, handling {}, shifted {}", r.colour, r.handling, shift.handling);
     assert!(r.cells.iter().any(|c| c.hints.iter().any(|s| s == "smoother")));
+}
+
+fn displaced_colour_fixture() -> &'static (RgbImage, Report) {
+    static FIXTURE: OnceLock<(RgbImage, Report)> = OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let scene = broken_colour();
+        let (w, h) = scene.dimensions();
+        let displaced = RgbImage::from_fn(w, h, |x, y| {
+            let a = (f64::from(x) / 110.0).sin();
+            let b = (f64::from(y) / 81.0).sin();
+            // At the four-pixel horizontal extremes the vertical shifts cancel.
+            let sx = (f64::from(x) + 2.0 * (a + b)).round().clamp(0.0, f64::from(w - 1));
+            let sy = (f64::from(y) + a - b).round().clamp(0.0, f64::from(h - 1));
+            *scene.get_pixel(sx as u32, sy as u32)
+        });
+        let report = compare(&scene, &displaced, &Options::default()).unwrap();
+        (scene, report)
+    })
+}
+
+#[test]
+fn displacing_broken_colour_preserves_handling() {
+    let (_, r) = displaced_colour_fixture();
+    println!("displaced handling {:.6}, overall {:.6}", r.handling, r.overall);
+    assert!(r.handling > 0.85, "displaced handling {}", r.handling);
+}
+
+#[test]
+fn blurring_broken_colour_loses_handling_and_overall() {
+    let (scene, displaced) = displaced_colour_fixture();
+    let r = compare(scene, &gaussian_blur(scene, 3.0), &Options::default()).unwrap();
+    println!("blurred handling {:.6}, overall {:.6}", r.handling, r.overall);
+    assert!(r.handling < 0.6 && displaced.handling - r.handling >= 0.25, "blurred handling {}, displaced {}", r.handling, displaced.handling);
+    assert!(displaced.overall - r.overall >= 0.1, "blurred overall {}, displaced {}", r.overall, displaced.overall);
+}
+
+#[test]
+fn posterising_broken_colour_loses_hues_handling_and_overall() {
+    let (scene, displaced) = displaced_colour_fixture();
+    let palette = [[141, 128, 107], DAB_COLOURS[0], DAB_COLOURS[1], DAB_COLOURS[2], DAB_COLOURS[4], DAB_COLOURS[6]];
+    let posterised = RgbImage::from_fn(scene.width(), scene.height(), |x, y| {
+        let p = scene.get_pixel(x, y);
+        let nearest = palette.iter().min_by_key(|ink| (0..3).map(|c| u32::from(p[c].abs_diff(ink[c])).pow(2)).sum::<u32>()).unwrap();
+        Rgb(*nearest)
+    });
+    let r = compare(scene, &posterised, &Options::default()).unwrap();
+    let n = r.cells.len();
+    let ratios = r.cells.iter().map(|c| c.variety_paint / c.variety_ref);
+    let mean_d_variety = ratios.clone().map(|ratio| (ratio.ln().abs() / 4.0_f64.ln()).min(1.0)).sum::<f64>() / n as f64;
+    let low_variety = ratios.filter(|&ratio| ratio < 0.4).count();
+    let fewer_hues = r.cells.iter().filter(|c| c.hints.iter().any(|s| s == "fewer hues")).count();
+    println!(
+        "posterised handling {:.6}, overall {:.6}, mean d_variety {mean_d_variety:.6}, ratio < 0.4 in {low_variety}/{n}, fewer hues in {fewer_hues}/{n}",
+        r.handling, r.overall
+    );
+    assert!(r.handling < 0.75, "posterised handling {}", r.handling);
+    assert!(mean_d_variety > 0.6, "mean d_variety {mean_d_variety}");
+    assert!(low_variety > n / 2 && fewer_hues > n / 2, "ratio < 0.4 in {low_variety}/{n}, fewer hues in {fewer_hues}/{n}");
+    // Six flat inks keep the fixture's colour and value closely (they are its own inks), so the gap on the total is
+    // smaller than the blur's; it must still be clear of good paint by more than 0.05.
+    assert!(displaced.overall - r.overall >= 0.05, "posterised overall {}, displaced {}", r.overall, displaced.overall);
 }
 
 #[test]
@@ -192,8 +281,8 @@ fn diagnostic_uses_pixel_differences_and_the_report_ranks_cells() {
     assert_eq!(diag.get_pixel(144 + 20, 10).0, [167, 155, 134]); // grid at 40%
     assert_eq!((r.cells[0].ref_hex.as_str(), r.cells[0].paint_hex.as_str()), ("#141414", "#7c562b"));
     assert!(r.cells[0].hints.iter().any(|s| s == "busier"));
-    assert!(r.cells[0].busy_ratio.is_infinite());
-    assert!(serde_json::to_value(&r).unwrap()["cells"][0]["busy_ratio"].is_null());
+    assert!(r.cells[0].texture_ratio.is_infinite());
+    assert!(serde_json::to_value(&r).unwrap()["cells"][0]["texture_ratio"].is_null());
     assert_eq!(r.worst[0], "0,0");
     assert_eq!(r.worst.len(), 5);
 }
