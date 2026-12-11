@@ -4,12 +4,20 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
-- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and `size_bias` (more small touches than large).
+- brushwork-program: `clump.coverage` sets the share of the canvas inside clumps (0.05-0.95; absent keeps
+  today's half), so a scatter can gather into a few sparse patches.
+- impression: `sample` measures an area's mean colour, L* spread, colour clusters and a grid of cell means,
+  optionally against the same area of a second image as `compare` maps it.
+- brushwork-program: `scatter` takes `clump` (touches gather in groups of a given size, the same at any region) and
+  `size_bias` (more small touches than large).
 - brushwork-program: generators take a `field` (around, radial, or along or across the region's outline) and
   `follow` (strokes curve along it); `fill` takes `width_jitter` and `edge: "lost"` (strokes thin out across a
   feathered outline instead of being cut). Existing programs expand byte for byte as before.
 - `Style::ground` primes a frame's canvas with a colour of the film's own. `None` (the default) keeps the toned
   ground, so there are **no oil pixel changes** for films that do not set it.
+- `Style::stroke_scale` sets the brush size a film's frames are painted with (`Dynamics::stroke_scale`; 1, the default,
+  keeps the painter's own size, so there are **no oil pixel changes** for films that do not set it). **Breaking for
+  `Style { .. }` literals without `..Style::DEFAULT`**, as `ground` was: add `stroke_scale: 1.0` or `..Style::DEFAULT`.
 - New stroke capabilities, off by default (no pixel changes): `wet` mixes open paint into a fresh stroke as
   pigment. `Painting::keep_wet()` tracks which paint is open, and `dry()` sets it. `tooth` lets dry brush and
   scumble catch ridges and canvas threads. `alt_share` sets how many bristles carry the second colour.
@@ -50,6 +58,7 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
   temperature: its lit side towards the key light's hue, its shadow side towards the ambient's, at the paint's own
   value, while darks and small, distant forms keep their colour. A frame's strokes break their colour from stroke to stroke more boldly. The
   photo painters are byte-identical.
+- **Canvas page:** A stroke laid with the Stroke tool takes the light of the shape it is laid on, as the frame lit that shape: a swatch stroke in a form's shadow is darkened and turned towards the ambient light's hue instead of glowing in its raw colour. With Glow on, a stroke is a stroke of light, laid in its own colour. The engine hands an observer each shape's light (`FormLight`, `PaintObserver::after_lit`), and a program stroke can be laid with a light (`Brushstroke::lay_lit`); `lay`, the program format and every painting without page strokes are unchanged.
 - `Painting::lit_in`, `paint_frame_in` and `paint_frame_async_in` light only a rectangle of a frame (exactly those
   pixels of the whole frame). The canvas page paints through them, and a primed canvas skips the toned ground.
   **No pixel changes.**

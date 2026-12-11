@@ -70,10 +70,24 @@ pub struct Style {
     /// The colour (0-255) the frame's canvas is primed with. None: the warm toned ground. (Watercolour and mixed
     /// media paint on their paper whatever this says.)
     pub ground: Option<Col>,
+    /// Scales the brushes a frame's forms are painted with ([`Dynamics::stroke_scale`]). The default, 1, keeps the
+    /// painter's own size. Below 1 the strokes are finer. Above 1 they are broader and looser. A frame's forms
+    /// clamp the scale to 0.25–3; the photo painter's finishing passes ([`paint_photo_image`]) clamp
+    /// [`Dynamics::stroke_scale`] to 0.25–2. The canvas page's range is 0.7–1.4.
+    pub stroke_scale: f32,
 }
 impl Style {
-    pub const DEFAULT: Style =
-        Style { cast: &[], airy: &["sky", "sun", "far"], leaf_tags: &[], hole_tags: &[], bands: None, lighting: None, palette: &[], ground: None };
+    pub const DEFAULT: Style = Style {
+        cast: &[],
+        airy: &["sky", "sun", "far"],
+        leaf_tags: &[],
+        hole_tags: &[],
+        bands: None,
+        lighting: None,
+        palette: &[],
+        ground: None,
+        stroke_scale: 1.0,
+    };
 }
 /// Where strokes are laid: on the CPU (the reference) or on the GPU (the `gpu` feature; see gpu.rs).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1312,7 +1326,7 @@ impl Painting {
 }
 
 /// What the painter knows about the scene beyond its shapes: where the light comes from and what is being looked at.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Scene {
     /// The light the frame is seen in.
     l: Light,
@@ -1469,7 +1483,7 @@ impl Scene {
 }
 
 /// The light a frame is seen in, as the painter works with it (0-1 colours, canvas pixels).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Light {
     /// Towards the key light (unit), or the key light's place.
     dir: [f32; 2],
@@ -1631,6 +1645,100 @@ impl ShadeTable {
         let i = (x.floor() as usize).min(7);
         let f = x - i as f32;
         std::array::from_fn(|k| self.0[i][k] + (self.0[i + 1][k] - self.0[i][k]) * f)
+    }
+}
+
+/// The light on one shape of a frame, as the frame's painter lit it: what a colour laid on that shape at a point
+/// would be (its form turning from the key light, its plane, its light edge and reflected light, its temperature),
+/// after the frame's own treatment of a colour there (quieter away from the focus, towards the veil with distance).
+/// Handed to an observer with the item it painted (see [`PaintObserver::after_lit`]).
+#[derive(Clone, Debug)]
+pub struct FormLight {
+    scene: Option<Scene>,
+    c: [f32; 2],
+    small: f32,
+    thick: f32,
+    z: f32,
+    form: f32,
+    plane_k: f32,
+    form_k: f32,
+    plane: Option<(f32, f32, f32, f32, f32)>,
+    seed: u32,
+    pts: Vec<[f32; 2]>,
+    /// The item's centre for attention, the frame's veil colour and the band's pull towards it.
+    pre: Option<([f32; 2], [f32; 3], f32)>,
+}
+
+impl FormLight {
+    /// `col` (0-1) laid on this shape at `q` (canvas pixels), as the frame would paint it there.
+    pub fn lit(&self, col: [f32; 3], q: [f32; 2]) -> [f32; 3] {
+        let col = if let Some((centre, veil, pull)) = self.pre {
+            let c = self.scene.map_or(col, |sc| sc.quiet(col, centre));
+            if pull <= 0.0 { c } else { std::array::from_fn(|k| (c[k] + (veil[k] - c[k]) * pull).clamp(0.0, 1.0)) }
+        } else {
+            col
+        };
+        let tab = self.scene.filter(|_| self.form > 0.0).map(|sc| ShadeTable::new(&sc.l, col));
+        self.lit_with(tab.as_ref(), col, q)
+    }
+
+    fn lit_with(&self, tab: Option<&ShadeTable>, col: [f32; 3], q: [f32; 2]) -> [f32; 3] {
+        let Some(sc) = self.scene else {
+            return col;
+        };
+        let Self { c, small, thick, z, form, plane_k, form_k, plane, seed, ref pts, .. } = *self;
+        let lt = sc.l.towards(c);
+        let across = ((q[0] - c[0]) * -lt[0] + (q[1] - c[1]) * -lt[1]) / (small * 0.5).max(1.0);
+        let mut out = match tab {
+            Some(tab) => sc.turned(tab, col, across, form),
+            None => col,
+        };
+        if let Some((a0, a1, top, bottom, skyish)) = plane {
+            // Lighter, and warmer in the key light's own colour, towards the light; value and warmth wander at the
+            // scale of the plane, not the stroke; a sky lightens towards its horizon. (Pushed towards "warm", a moonlit
+            // blue sky went purple: the light's own colour is the direction.)
+            let d = (q[0] - c[0]) * lt[0] + (q[1] - c[1]) * lt[1];
+            let s = (2.0 * (d - a0) / (a1 - a0).max(1.0) - 1.0).clamp(-1.0, 1.0);
+            let ext = (a1 - a0).max(thick);
+            let n1 = noise((q[0] - c[0]) / (0.45 * ext), (q[1] - c[1]) / (0.45 * ext), seed ^ 0x9A4E) - 0.5;
+            let n2 = noise((q[0] - c[0]) / (0.45 * ext), (q[1] - c[1]) / (0.45 * ext), seed ^ 0x9A4F) - 0.5;
+            let st = sc.l.strength;
+            let v = ((q[1] - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+            let horizon = skyish * v * v;
+            let lit = shifted(out, 1.0 + plane_k * (0.12 * st * s + 0.12 * n1) + 0.15 * plane_k * horizon, plane_k * 0.45 * n2);
+            let to_key = (0.3 * st * smooth(0.0, 1.0, s) + 0.15 * horizon) * plane_k;
+            out = std::array::from_fn(|i| (lit[i] + (lit[i] * (0.8 + 0.4 * sc.l.key[i]) - lit[i]) * to_key).clamp(0.0, 1.0));
+        }
+        if form_k > 0.0 {
+            // A light edge where the contour faces the light, and the light reflected into the shadow side near the
+            // contour (from what the form stands on and in): by value and the key's temperature, keeping the local
+            // colour. (Mixed with the key's colour, an orange owl went green under moonlight.)
+            let rim = 1.0 - smooth(0.0, 0.32, signed_depth(pts, q, thick) / (thick * 0.5).max(1.0));
+            let r = (q[0] - c[0]).hypot(q[1] - c[1]).max(1e-3);
+            let facing = ((q[0] - c[0]) * lt[0] + (q[1] - c[1]) * lt[1]) / r;
+            let edge = form_k * rim * smooth(0.15, 0.85, facing);
+            let bounce = form_k * rim * smooth(0.25, 0.9, -facing);
+            let key = sc.l.key;
+            let lifted = shifted(out, 1.0 + 0.6 * sc.l.strength, 6.0 * (key[0] - key[2]));
+            let warm = shifted(out, 1.22, 0.8);
+            out = std::array::from_fn(|i| out[i] + (lifted[i] - out[i]) * edge + (warm[i] - out[i]) * 0.7 * bounce);
+            // And it turns in temperature: its lit side towards the key light's hue, its shadow side towards the
+            // ambient light's, each scaled to the paint's own value within the RGB range. Darks keep their colour.
+            // (As per-channel factors, a sunset haystack's shadow side went pink and near-black boats electric blue.)
+            // A small form, far off or a sliver, is one note of colour: it does not turn (a distant boat's shadow
+            // side went violet).
+            let v = lum3(out);
+            let at_value = |h: [f32; 3]| {
+                let k = v / lum3(h).max(1e-3);
+                h.map(|x| (x * k).clamp(0.0, 1.0))
+            };
+            let (key_hue, ambient_hue) = (at_value(sc.l.key), at_value(sc.l.ambient));
+            let side = (form_k * across).clamp(-1.0, 1.0);
+            let t = 0.45 * smooth(0.12, 0.35, v) * smooth(30.0 * z, 90.0 * z, thick);
+            let (lit, shade) = (0.5 * t * smooth(0.0, -0.8, side), t * smooth(0.0, 0.8, side));
+            out = std::array::from_fn(|i| out[i] + (key_hue[i] - out[i]) * lit + (ambient_hue[i] - out[i]) * shade);
+        }
+        out
     }
 }
 
@@ -2077,7 +2185,7 @@ pub fn paint_body(p: &mut Painting, pts: &[[f32; 2]], col: [f32; 3], alt: [f32; 
 /// `form`: how much the shape is modelled by the scene's light (0 = a flat plane, 1 = a rounded form).
 #[allow(clippy::too_many_arguments)]
 fn paint_form(p: &mut Painting, pts: &[[f32; 2]], col: [f32; 3], alt: [f32; 3], opacity: f32, seed: u32, detail: f32, body: f32, tool: Tool, form: f32) {
-    paint_form_band(p, pts, col, alt, opacity, seed, detail, body, tool, form, 0.0, true, false)
+    paint_form_band(p, pts, col, alt, opacity, seed, detail, body, tool, form, 0.0, true, false);
 }
 /// As `paint_form`, with `pickup_add` for the wet-into-wet fusion (the KM mix does the merging) and `contour` to cut
 /// in the edge. With `layered`, a frame's shape is blocked in first with a lean, broad layer of its own colour.
@@ -2097,7 +2205,7 @@ fn paint_form_band(
     pickup_add: f32,
     contour: bool,
     layered: bool,
-) {
+) -> Option<FormLight> {
     let n = pts.len() as f32;
     let c = [pts.iter().map(|q| q[0]).sum::<f32>() / n, pts.iter().map(|q| q[1]).sum::<f32>() / n];
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -2141,7 +2249,7 @@ fn paint_form_band(
     lo = [lo[0].max(-80.0), lo[1].max(-80.0)];
     hi = [hi[0].min(WI as f32 + 80.0), hi[1].min(HI as f32 + 80.0)];
     if hi[0] <= lo[0] || hi[1] <= lo[1] {
-        return;
+        return None;
     }
     // strokes follow a long shape's length; a round one takes the painter's diagonal
     let axis = 0.5 * (2.0 * sxy).atan2(sxx - syy);
@@ -2209,9 +2317,7 @@ fn paint_form_band(
             base_loss
         }
     };
-    let Some((mask, o, sz)) = shape_mask_with(pts, grow.max(1.0), Some(&lost)) else {
-        return;
-    };
+    let (mask, o, sz) = shape_mask_with(pts, grow.max(1.0), Some(&lost))?;
     // the grid of strokes hangs on the shape's own centre, so it travels with the shape (and a big shape half off
     // the canvas keeps its strokes where they were)
     // A slot's identity is its lattice index (iu, iv) counted from the shape's own centroid, so it never depends
@@ -2265,63 +2371,8 @@ fn paint_form_band(
         let skyish = smooth(0.45, 0.7, (b1[0] - b0[0]) / WI as f32) * (1.0 - smooth(0.35, 0.55, c[1] / HI as f32));
         (a0, a1, b0[1], b1[1], skyish)
     });
-    let lit_at = |q: [f32; 2]| -> [f32; 3] {
-        let Some(sc) = scene() else {
-            return col;
-        };
-        let lt = sc.l.towards(c);
-        let across = ((q[0] - c[0]) * -lt[0] + (q[1] - c[1]) * -lt[1]) / (small * 0.5).max(1.0);
-        let mut out = match &shade_tab {
-            Some(tab) => sc.turned(tab, col, across, form),
-            None => col,
-        };
-        if let Some((a0, a1, top, bottom, skyish)) = plane {
-            // Lighter, and warmer in the key light's own colour, towards the light; value and warmth wander at the
-            // scale of the plane, not the stroke; a sky lightens towards its horizon. (Pushed towards "warm", a moonlit
-            // blue sky went purple: the light's own colour is the direction.)
-            let d = (q[0] - c[0]) * lt[0] + (q[1] - c[1]) * lt[1];
-            let s = (2.0 * (d - a0) / (a1 - a0).max(1.0) - 1.0).clamp(-1.0, 1.0);
-            let ext = (a1 - a0).max(thick);
-            let n1 = noise((q[0] - c[0]) / (0.45 * ext), (q[1] - c[1]) / (0.45 * ext), seed ^ 0x9A4E) - 0.5;
-            let n2 = noise((q[0] - c[0]) / (0.45 * ext), (q[1] - c[1]) / (0.45 * ext), seed ^ 0x9A4F) - 0.5;
-            let st = sc.l.strength;
-            let v = ((q[1] - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
-            let horizon = skyish * v * v;
-            let lit = shifted(out, 1.0 + plane_k * (0.12 * st * s + 0.12 * n1) + 0.15 * plane_k * horizon, plane_k * 0.45 * n2);
-            let to_key = (0.3 * st * smooth(0.0, 1.0, s) + 0.15 * horizon) * plane_k;
-            out = std::array::from_fn(|i| (lit[i] + (lit[i] * (0.8 + 0.4 * sc.l.key[i]) - lit[i]) * to_key).clamp(0.0, 1.0));
-        }
-        if form_k > 0.0 {
-            // A light edge where the contour faces the light, and the light reflected into the shadow side near the
-            // contour (from what the form stands on and in): by value and the key's temperature, keeping the local
-            // colour. (Mixed with the key's colour, an orange owl went green under moonlight.)
-            let rim = 1.0 - smooth(0.0, 0.32, signed_depth(pts, q, thick) / (thick * 0.5).max(1.0));
-            let r = (q[0] - c[0]).hypot(q[1] - c[1]).max(1e-3);
-            let facing = ((q[0] - c[0]) * lt[0] + (q[1] - c[1]) * lt[1]) / r;
-            let edge = form_k * rim * smooth(0.15, 0.85, facing);
-            let bounce = form_k * rim * smooth(0.25, 0.9, -facing);
-            let key = sc.l.key;
-            let lifted = shifted(out, 1.0 + 0.6 * sc.l.strength, 6.0 * (key[0] - key[2]));
-            let warm = shifted(out, 1.22, 0.8);
-            out = std::array::from_fn(|i| out[i] + (lifted[i] - out[i]) * edge + (warm[i] - out[i]) * 0.7 * bounce);
-            // And it turns in temperature: its lit side towards the key light's hue, its shadow side towards the
-            // ambient light's, each scaled to the paint's own value within the RGB range. Darks keep their colour.
-            // (As per-channel factors, a sunset haystack's shadow side went pink and near-black boats electric blue.)
-            // A small form, far off or a sliver, is one note of colour: it does not turn (a distant boat's shadow
-            // side went violet).
-            let v = lum3(out);
-            let at_value = |h: [f32; 3]| {
-                let k = v / lum3(h).max(1e-3);
-                h.map(|x| (x * k).clamp(0.0, 1.0))
-            };
-            let (key_hue, ambient_hue) = (at_value(sc.l.key), at_value(sc.l.ambient));
-            let side = (form_k * across).clamp(-1.0, 1.0);
-            let t = 0.45 * smooth(0.12, 0.35, v) * smooth(30.0 * z, 90.0 * z, thick);
-            let (lit, shade) = (0.5 * t * smooth(0.0, -0.8, side), t * smooth(0.0, 0.8, side));
-            out = std::array::from_fn(|i| out[i] + (key_hue[i] - out[i]) * lit + (ambient_hue[i] - out[i]) * shade);
-        }
-        out
-    };
+    let light = FormLight { scene: scene(), c, small, thick, z, form, plane_k, form_k, plane, seed, pts: pts.to_vec(), pre: None };
+    let lit_at = |q| light.lit_with(shade_tab.as_ref(), col, q);
     // Block in first, lean (the photo painter's order, and a painter's): a broad flat laid thinly over the whole
     // shape in its own colour where it is (in its light), so the body strokes over it never leave the ground
     // showing between them. Its lattice hangs on the shape like the body's, so it travels with the shape.
@@ -2503,6 +2554,7 @@ fn paint_form_band(
         let keep = 0.6 * smooth(0.5, 1.0, form);
         paint_contour(p, pts, col, alt, (width * 0.45).clamp(SMALLEST * z, 26.0 * z), seed ^ 0xC0, opacity, body, keep, soft);
     }
+    Some(light)
 }
 
 /// How strongly an edge of a shape of colour `col` is stated at `q` (0 lost, 1 found), going by the contrast
@@ -3543,6 +3595,13 @@ impl PaintObserver for FrameReveal<'_, '_> {
         self.painted += 1;
         self.show_steps(p);
     }
+    fn after_lit(&mut self, p: &mut Painting, item: &Item, light: Option<&FormLight>) {
+        if let Some(inner) = &mut self.inner {
+            inner.after_lit(p, item, light);
+        }
+        self.painted += 1;
+        self.show_steps(p);
+    }
 }
 
 /// Plan and paint a frame's strokes; with `record`, the strokes are written down for the GPU instead of laid
@@ -3556,6 +3615,12 @@ pub trait PaintObserver {
     }
     fn before(&mut self, p: &Painting, item: &Item);
     fn after(&mut self, p: &mut Painting, item: &Item);
+    /// As `after`, with the light the item was painted in: its [`FormLight`] when the frame painted it as a shape,
+    /// None for what it did not (a glow, a line, a small accent). By default, `after`.
+    fn after_lit(&mut self, p: &mut Painting, item: &Item, light: Option<&FormLight>) {
+        let _ = light;
+        self.after(p, item);
+    }
 }
 pub fn paint_frame_observed(film: &Film, t: f64, seed: u32, observer: &mut dyn PaintObserver) -> Vec<u8> {
     plan_frame_observed(film, t, seed, false, |_| Some(observer)).lit()
@@ -3588,6 +3653,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
     } else {
         Painting::new()
     };
+    p.dynamics.stroke_scale = style().stroke_scale;
     // GPU: everything is planned here as usual, and the strokes are laid on the GPU at the end. (Watercolour,
     // mixed media and bite holes paint the canvas directly here, so those frames stay on the CPU.)
     if record && !WATER.load(Ordering::Relaxed) && !MIXED.load(Ordering::Relaxed) && style().leaf_tags.is_empty() {
@@ -3661,14 +3727,16 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
         o.begin(&mut p);
     }
     let mut previous: Option<&Item> = None;
+    let mut light = None;
     for (i, it) in rec.items.iter().enumerate() {
         if let Some(o) = observer.as_deref_mut() {
             if let Some(item) = previous {
-                o.after(&mut p, item);
+                o.after_lit(&mut p, item, light.as_ref());
             }
             o.prepare(&mut p, it);
         }
         previous = Some(it);
+        light = None;
         if let Some(f) = progress {
             f(i as f32 / n_items);
         }
@@ -4002,7 +4070,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                         (detail, body, opacity)
                     };
                     let alt = towards_veil(alt, rec.veil);
-                    paint_form_band(
+                    light = paint_form_band(
                         &mut p,
                         &pts,
                         c,
@@ -4019,6 +4087,9 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
                         false,
                         true,
                     );
+                    if let Some(light) = &mut light {
+                        light.pre = Some((centre, VEIL.with(|v| v.get()), rec.veil));
+                    }
                     if let Some((ic, w)) = ink {
                         // 3. An outline is an edge, not a wire: the shape's own colour gone dark, stated on the shadow
                         //    side and lost towards the light. Subjects keep more of it than backgrounds.
@@ -4133,7 +4204,7 @@ fn plan_frame_observed<'a>(film: &Film, t: f64, seed: u32, record: bool, observe
         }
     }
     if let (Some(o), Some(item)) = (observer, previous) {
-        o.after(&mut p, item);
+        o.after_lit(&mut p, item, light.as_ref());
     }
     if std::env::var("OIL_DBG").is_ok() {
         eprintln!("t {t:.3} zoom {:.3} strokes {}", cam.map_or(1.0, |c| c.zoom), p.strokes);
@@ -6718,6 +6789,24 @@ mod tests {
         assert!(primed.thick == painted.thick);
         assert!(primed.wet == painted.wet);
         assert_eq!((primed.canvas, primed.view, primed.varnish, primed.weave), (painted.canvas, painted.view, painted.varnish, painted.weave));
+    }
+
+    #[test]
+    fn a_frame_is_painted_with_the_style_stroke_scale() {
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let form_strokes = |style| {
+            let _style = styled(style);
+            let rec = plan_frame(&film, 0.0, 1, true).rec.unwrap();
+            // In dusk, the form strokes carry a shape mask. The owl's outline is unmasked and the moon's glow has its own commands.
+            let widths = rec.cmds.iter().filter(|cmd| cmd.kind == 0 && cmd.mask_w > 0).map(|cmd| cmd.width);
+            let count = widths.clone().count();
+            (count, widths.sum::<f32>() / count as f32)
+        };
+        let (default_count, default_mean) = form_strokes(Style::DEFAULT);
+        let (broad_count, broad_mean) = form_strokes(Style { stroke_scale: 1.4, ..Style::DEFAULT });
+        let ratio = broad_mean / default_mean;
+        assert!(ratio > 1.3 && ratio < 1.5, "mean form stroke width ratio {ratio:.3} at scale 1.4 (expected between 1.3 and 1.5)");
+        assert!(broad_count < default_count, "expected fewer form strokes at scale 1.4, got {broad_count} against {default_count} at 1.0");
     }
 
     const CREAM: [f32; 3] = [1.0, 252.0 / 255.0, 247.0 / 255.0];

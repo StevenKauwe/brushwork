@@ -9,6 +9,8 @@ use brushwork_program::{Brush, Brushstroke, StrokeWidth};
 pub enum Mark {
     Shape(Shape),
     Stroke(Brushstroke),
+    /// A stroke of light (drawn with Glow on): laid in its own colour, not lit.
+    Glint(Brushstroke),
 }
 
 /// One flat shape laid down on the page, in canvas pixels (the painted region's own coordinates).
@@ -103,10 +105,11 @@ pub fn encode(marks: &[Mark]) -> Vec<f32> {
                 v.extend([s.id as f32, s.pts.len() as f32]);
                 v.extend(s.pts.iter().flatten().map(|&x| x as f32));
             }
-            Mark::Stroke(s) => {
+            Mark::Stroke(s) | Mark::Glint(s) => {
                 let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
                 v.extend(s.color.map(|c| (c * 255.0).round()));
-                v.extend([(1 << 4) as f32, (s.seed >> 16) as f32, (s.seed & 0xffff) as f32, width, s.path.len() as f32]);
+                let flags = if matches!(mark, Mark::Glint(_)) { 16 + 8 } else { 16 };
+                v.extend([flags as f32, (s.seed >> 16) as f32, (s.seed & 0xffff) as f32, width, s.path.len() as f32]);
                 v.extend(s.path.as_flattened());
             }
         }
@@ -128,15 +131,16 @@ pub fn decode(mut v: &[f32]) -> Vec<Mark> {
         }
         let (points, tail) = data.split_at(2 * n);
         let pts = points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
+        let kind = match (flags >> 2) & 3 {
+            1 => Kind::Shadow,
+            2 => Kind::Glow,
+            _ => Kind::Plain,
+        };
         if is_stroke {
             let seed = (fields[4] as u32) << 16 | fields[5] as u32;
-            out.push(Mark::Stroke(stroke(col, f64::from(fields[6]), seed, pts)));
+            let stroke = stroke(col, f64::from(fields[6]), seed, pts);
+            out.push(if kind == Kind::Glow { Mark::Glint(stroke) } else { Mark::Stroke(stroke) });
         } else {
-            let kind = match (flags >> 2) & 3 {
-                1 => Kind::Shadow,
-                2 => Kind::Glow,
-                _ => Kind::Plain,
-            };
             out.push(Mark::Shape(Shape { col, subject: flags & 1 != 0, outline: flags & 2 != 0, kind, id: fields[4] as u32, pts }));
         }
         v = tail;
@@ -194,7 +198,7 @@ pub fn film(marks: &[Mark], light: Light, w: f64) -> Film {
             .iter()
             .filter_map(|m| match m {
                 Mark::Shape(shape) => Some(shape.clone()),
-                Mark::Stroke(_) => None,
+                Mark::Stroke(_) | Mark::Glint(_) => None,
             })
             .collect();
     });
@@ -270,6 +274,7 @@ mod tests {
             Mark::Shape(shape.clone()),
             Mark::Stroke(stroke([12.4, 45.6, 200.0], 12.0, 0xfedc_1235, vec![[1.0, 7.0], [23.4, 10.5], [30.1, 15.2]])),
             Mark::Shape(Shape { subject: false, outline: false, kind: Kind::Glow, id: 41, ..shape }),
+            Mark::Glint(stroke(rgb(0xf2eedc), 24.0, 0x5eed_0001, vec![[9.0, 3.0], [7.0, 8.0]])),
             Mark::Stroke(stroke(rgb(0x3e6e9e), 48.0, u32::MAX, vec![[6.0, 2.0], [0.5, 0.25]])),
         ];
         assert_eq!(decode(&encode(&marks)), marks);

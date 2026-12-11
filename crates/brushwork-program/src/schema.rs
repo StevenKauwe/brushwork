@@ -479,6 +479,8 @@ pub(crate) struct Scatter {
 pub(crate) struct Clump {
     pub size: f32,
     pub amount: f32,
+    #[serde(default, deserialize_with = "supplied", skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<f32>,
 }
 
 fn clump<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Clump>, D::Error> {

@@ -32,7 +32,7 @@ struct App {
     col: Col,
     subject: bool,
     outline: bool,
-    /// the next shape is a cast shadow or a glowing light
+    /// the next shape is a cast shadow or a glowing light. Glow also applies to strokes.
     kind: Kind,
     stroke: bool,
     brush: usize,
@@ -103,7 +103,7 @@ impl App {
         for mark in &self.marks {
             match mark {
                 Mark::Shape(s) => shape(&s.pts, s.col, s.outline, s.kind),
-                Mark::Stroke(s) => {
+                Mark::Stroke(s) | Mark::Glint(s) => {
                     let StrokeWidth::Even(width) = s.width else { unreachable!("page strokes have an even width") };
                     stroke(&mut s.path.iter().map(|p| p.map(f64::from)), s.color.map(|c| f64::from(c) * 255.0), f64::from(width));
                 }
@@ -389,18 +389,17 @@ pub fn app_start() -> Result<(), JsValue> {
     });
     click(&doc, "glow", &app, |a| {
         a.kind = if a.kind == Kind::Glow { Kind::Plain } else { Kind::Glow };
-        a.stroke = false;
-        set_pressed(&a.doc, "stroke", false);
         set_pressed(&a.doc, "shadow", a.kind == Kind::Shadow);
         set_pressed(&a.doc, "glow", a.kind == Kind::Glow);
         a.show();
     });
     click(&doc, "stroke", &app, |a| {
         a.stroke = !a.stroke;
-        a.kind = Kind::Plain;
+        if a.kind == Kind::Shadow {
+            a.kind = Kind::Plain;
+        }
         set_pressed(&a.doc, "stroke", a.stroke);
         set_pressed(&a.doc, "shadow", false);
-        set_pressed(&a.doc, "glow", false);
         a.show();
     });
     click(&doc, "brush", &app, |a| {
@@ -510,7 +509,8 @@ pub fn app_start() -> Result<(), JsValue> {
                 let length: f64 = path.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).sum();
                 (path.len() >= 2 && length >= 4.0).then(|| {
                     let seed = (js_sys::Math::random() * (f64::from(u32::MAX) + 1.0)) as u32;
-                    Mark::Stroke(scene::stroke(a.col, BRUSHES[a.brush].1, seed, path))
+                    let stroke = scene::stroke(a.col, BRUSHES[a.brush].1, seed, path);
+                    if a.kind == Kind::Glow { Mark::Glint(stroke) } else { Mark::Stroke(stroke) }
                 })
             } else {
                 let d = stabilize::outline(&raw, a.unit());
@@ -522,7 +522,7 @@ pub fn app_start() -> Result<(), JsValue> {
                         .iter()
                         .filter_map(|m| match m {
                             Mark::Shape(s) => Some(s.id),
-                            Mark::Stroke(_) => None,
+                            Mark::Stroke(_) | Mark::Glint(_) => None,
                         })
                         .max()
                         .unwrap_or(0)

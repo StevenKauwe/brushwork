@@ -110,6 +110,45 @@ fn laying_the_expanded_strokes_matches_the_render() {
 }
 
 #[test]
+fn laying_lit_with_no_change_is_laying() {
+    let passes = Program::from_json(EXAMPLE).unwrap().expand().unwrap();
+    // The water pass ends with a clipped stroke carrying a colour through both pieces.
+    let stroke = passes[0].strokes.last().unwrap();
+    let mut plain = brushwork::Painting::with_size(144, 96, [0.8; 3]);
+    let mut lit = brushwork::Painting::with_size(144, 96, [0.8; 3]);
+    plain.keep_wet();
+    lit.keep_wet();
+    let count = stroke.lay(&mut plain);
+    assert_eq!(count, 2);
+    assert_eq!(stroke.lay_lit(&mut lit, &|_, c| c), count);
+    assert_eq!(lit.lit(), plain.lit());
+    // and one whose second bristle colour differs from its colour, on half its bristles
+    let mut two = stroke.clone();
+    two.alt = [0.1, 0.2, 0.9];
+    two.brush.alt_share = 0.5;
+    two.lay(&mut plain);
+    two.lay_lit(&mut lit, &|_, c| c);
+    assert_eq!(lit.lit(), plain.lit());
+}
+
+#[test]
+fn a_lit_stroke_is_its_lit_colour() {
+    let stroke = strokes(&program(json!([stroke()]))).remove(0);
+    let mut plain = brushwork::Painting::with_size(96, 64, [0.8; 3]);
+    let mut lit = brushwork::Painting::with_size(96, 64, [0.8; 3]);
+    stroke.lay(&mut plain);
+    stroke.lay_lit(&mut lit, &|_, _| [0.0, 0.0, 1.0]);
+    let [x, y] = touch_center(&stroke).map(|v| v as usize);
+    let blue_minus_red = |painting: &brushwork::Painting| {
+        let pixels = painting.lit();
+        let i = (y * 96 + x) * 3;
+        (f32::from(pixels[i + 2]) - f32::from(pixels[i])) / 255.0
+    };
+    let (plain, lit) = (blue_minus_red(&plain), blue_minus_red(&lit));
+    assert!(lit - plain > 0.5, "blue minus red was {plain} without light and {lit} with blue light");
+}
+
+#[test]
 fn a_translucent_fill_has_no_joint() {
     // One horizontal cell, with enough space to sample the same bristles on both sides of its joint.
     let p = read(&program(json!([{"fill":{"seed":5,"region":"area","tool":"flat","color":"#16389b",
@@ -226,6 +265,65 @@ fn scatter_clumps_gather_touches() {
     assert!(clumped_ratio > 2., "clumped variance/mean {clumped_ratio}");
     p["passes"][0]["items"][0]["scatter"]["clump"]["amount"] = json!(0);
     assert_eq!(strokes(&p), even);
+}
+
+#[test]
+fn clump_coverage_half_is_the_default() {
+    let mut p = square_scatter(240, [2, 5]);
+    p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1});
+    let default = serde_json::to_vec_pretty(&read(&p).expanded_program()).unwrap();
+    p["passes"][0]["items"][0]["scatter"]["clump"]["coverage"] = json!(0.5);
+    let half = read(&p);
+    assert_eq!(serde_json::to_value(&half).unwrap()["passes"][0]["items"][0]["scatter"]["clump"]["coverage"], json!(0.5));
+    assert!(default == serde_json::to_vec_pretty(&half.expanded_program()).unwrap(), "explicit half coverage changed the expanded bytes");
+}
+
+#[test]
+fn clump_coverage_sets_the_clumped_share() {
+    let side = 1200;
+    let spacing = 4;
+    let mut p = square_scatter(side, [2, 5]);
+    p["passes"][0]["items"][0]["scatter"]["spacing"] = json!(spacing);
+    p["passes"][0]["items"][0]["scatter"]["density"] = json!(1);
+    let cells = (side / spacing).pow(2);
+    for coverage in [0.1, 0.3, 0.7, 0.9] {
+        p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1,"coverage":coverage});
+        let kept = strokes(&p).len();
+        let share = kept as f64 / f64::from(cells);
+        eprintln!("coverage {coverage:.2} kept {kept}/{cells} touches ({share:.6})");
+        assert!((share - coverage).abs() <= 0.04, "coverage {coverage} kept a share of {share}");
+    }
+}
+
+#[test]
+fn clump_coverage_interpolates_at_both_ends_of_the_table() {
+    let mut p = square_scatter(240, [2, 5]);
+    p["passes"][0]["items"][0]["scatter"]["spacing"] = json!(4);
+    // Reference counts use the endpoint quantiles and their linearly interpolated midpoints.
+    for (coverage, expected) in [(0.05, 107), (0.075, 167), (0.925, 3296), (0.95, 3395)] {
+        p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":60,"amount":1,"coverage":coverage});
+        assert_eq!(strokes(&p).len(), expected, "coverage {coverage}");
+    }
+}
+
+#[test]
+fn sparse_clumps_keep_their_density() {
+    // This 60 px square lies in the first lattice cell of both octaves. For this seed
+    // their corner minima exceed 0.8988 and 0.5743, so c >= 0.8146 throughout the square.
+    // That clears the upper window edge q(0.90) + 0.08, giving a multiplier of 1 everywhere.
+    let side = 60;
+    let mut p = square_scatter(side, [2, 5]);
+    let s = &mut p["passes"][0]["items"][0]["scatter"];
+    s["seed"] = json!(103825);
+    s["spacing"] = json!(2);
+    s["density"] = json!(1);
+    let density = |p: &Value| strokes(p).len() as f64 / f64::from(side * side);
+    let unclumped = density(&p);
+    assert_eq!(unclumped, 0.25);
+    p["passes"][0]["items"][0]["scatter"]["clump"] = json!({"size":128,"amount":1,"coverage":0.1});
+    let inside = density(&p);
+    eprintln!("touches per square pixel, clump interior {inside}, unclumped {unclumped}");
+    assert!((inside - unclumped).abs() <= 0.1 * unclumped);
 }
 
 #[test]
