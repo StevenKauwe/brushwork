@@ -121,13 +121,13 @@ How to use them:
   the surface of the cheek into the background itself" (Heyneman).
 - **`nib`.** Use a `nib` for a flat turned on its chisel edge, such as a high light along a ridge.
 - **Curves.** Curve a contour stroke by its path; `bend` stays 0 in this profile.
-- **No `tooth`.** At this profile's weave (0.03), a tooth of 0.05 on bare canvas, or 0.1 over thin paint, already
-  prints a regular dot halftone (tested). Only over thick dried paint does tooth up to about 0.3 act as a dry brush.
-  None of his work examined here needs that, so no brush carries `tooth`. His scrubbed edges, where the rub-in breaks
-  into bare canvas, come instead from ending `rub-in` strokes in the canvas: the engine leaves their ends ragged.
-- **Opaque fills.** A `fill` sweep has three points, so two pieces. Below opacity 1 the pieces overlap in a darker seam
-  across every sweep (tested). The brushes used in fills are therefore opaque. Lay the semi-opaque `scumble` as
-  two-point strokes.
+- **Little `tooth`.** A dry brush breaks on the canvas's irregular grain into ragged flecks. At this profile's light
+  weave (0.03) the grain stands lower, so a little tooth already skips much of bare canvas: calibrate on a test strip.
+  None of his work examined here needs a dry drag, so no brush carries `tooth`. His scrubbed edges, where the rub-in
+  breaks into bare canvas, come from ending `rub-in` strokes in the canvas: the engine leaves their ends ragged.
+- **Fills at any opacity.** A `fill` sweep has three points, so two pieces; they cover each pixel once, so a
+  semi-opaque fill shows no seam where they overlap. A path that crosses itself lays one coat where it crosses:
+  two coats take two strokes.
 
 ## Sessions
 
@@ -213,8 +213,7 @@ Leave out:
   from the wet paint. `wet` and `pickup` approximate the mixing at the join.
 - **Mediums and varnish.** There is no Megilp, no gloss difference and no varnish layer between sessions: one
   `canvas.varnish` covers the picture. He "didn't like a glossy varnish" (Tate), so the profile uses a low 1.1.
-- **Dry-brush on bare canvas.** At this weave, `tooth` prints a regular halftone on bare canvas and thin paint. The
-  profile uses ragged stroke ends instead.
+- **Dry-brush on bare canvas.** The profile uses ragged stroke ends rather than `tooth` for his scrubbed edges.
 - **Relief.** `body` is one value for the whole canvas. Thin background against a thick head comes from each brush's
   `load`.
 - **The charcoal placing.** It isn't painted; the rub-in's shadow outline does its job.

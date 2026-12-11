@@ -57,7 +57,7 @@ on the foreground beach. `marks` gives those sizes as a share of the canvas widt
 | wet blend | reflections, skies | works into paint still wet (`wet` 0.75) |
 | dry drag | the light skimming dried ridges | catches only the tops (`tooth`) |
 | scumble | broken light over a textured surface | a little wet, a little tooth, partly opaque |
-| veil | the late veils: pale colour over stronger | low opacity, almost no tooth; two-point strokes |
+| veil | the late veils: pale colour over stronger | low opacity, almost no tooth |
 | crust touch | the series pictures' crust, thick flowers | heavy load, two colours unmixed |
 | loaded stripe | a striped dress, a sunlit edge | one loaded pull |
 | accent | the few darkest and lightest notes | a small round |
@@ -66,11 +66,20 @@ The tache, crust touch and loaded stripe carry a second colour on some of their 
 stroke, or the `scatter` that lays the touches, an `alt` (a neighbouring hue, or white for a sunlit edge), and each
 touch is broken within itself as well as against its neighbours.
 
-Calibrate `tooth` against what is under it: it is the height the brush skims at, in paint thickness. A dry drag
-reads as his only over thick, dried paint (crust touches laid in an earlier session, then `"dry": true`): there it
-catches the ridges and skips the hollows. Over thin paint or bare canvas the brush meets only the canvas's threads,
-and there even a little tooth prints the weave as a dotted pattern; for veils over thin paint use the veil brush
-(tooth 0.05) instead.
+Calibrate `tooth` against what is under it: it is the height the brush skims at, in paint thickness, and the
+canvas's grain (irregular, so the skips are ragged flecks, not a pattern) stands up to it as well as the paint.
+Measured at this weave with a flat at load 0.35, the share of the drag that lays paint:
+
+| tooth | bare canvas | thin coat | |
+|---|---|---|---|
+| 0.05 | 0.8 | 1.0 | almost solid: a veil, not a drag |
+| 0.15 | 0.7 | 1.0 | broken only at its edges |
+| 0.30 | 0.25 | 0.7 | the scumble: broken light over what is there |
+| 0.45 | 0 | 0 | the dry drag: only the ridges of thick dried paint |
+
+So the dry drag (0.45) reads as his only over crust touches laid earlier and dried (`"dry": true`), where it catches
+the ridges and skips the hollows; on anything thinner it lays nothing. The scumble (0.3) breaks over thin paint and
+bare canvas alike.
 
 `bend` bows each piece of a sweep, so it is for two-point touches (a comma in the foliage). A longer curved stroke gets
 its curve from its path, with `bend` 0; a three-point path with bend makes a gull-wing.

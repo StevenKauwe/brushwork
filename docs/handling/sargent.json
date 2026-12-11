@@ -176,11 +176,11 @@
     }
   },
   "brush_notes": {
-    "rub-in": "thin paint ('a little turpentine'): long sweeps along a flow round the head; the weave shows through it. Let strokes end in bare canvas: their ragged ends are his scrubbed edges. No tooth on bare canvas or thin paint: at this weave it prints a regular dot halftone",
+    "rub-in": "thin paint ('a little turpentine'): long sweeps along a flow round the head; the weave shows through it. Let strokes end in bare canvas: their ragged ends are his scrubbed edges. No tooth: the rub-in is thin paint that the weave shows through, not a dry brush",
     "contour": "one long loaded pull down a whole contour (a cheek, a jaw), curved by its path, not by bend; give it carry when it should take the neighbouring tone along",
     "fuse": "lays a loaded stroke of one passage into the wet edge of the next: how edges are lost. Never use it empty to soften an edge",
     "high light": "a short, thick, deliberate stroke, last; turn the flat on its chisel with a nib where the light is a ridge",
-    "scumble": "over dried paint only (a dry pass): semi-opaque, the colour below showing through; the nearest the engine has to his veils and glazes. Lay it as two-point strokes: below opacity 1 a multi-point sweep shows a darker seam where its pieces overlap. A little tooth (0.2-0.3) is safe only over thick dried paint",
+    "scumble": "over dried paint only (a dry pass): semi-opaque, the colour below showing through; the nearest the engine has to his veils and glazes. A little tooth (0.2-0.3) breaks it over dried paint",
     "dab": "plein air: rapid touches laid in the minutes the light lasts"
   },
   "passes": {
