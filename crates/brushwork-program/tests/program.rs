@@ -1000,10 +1000,13 @@ fn nib_carry_clip_and_brush_settings_reach_the_engine() {
     use brushwork::{Nib, Painting, Picked, Sweep, Tool, Width, sweep_path};
     let item = json!({"stroke":{"seed":28,"tool":"flat","nib":{"width":14,"angle":30,"edge":0.2},
         "path":[[8,18],[35,32],[66,22]],"color":"#ff0000","alt":"#ffff00","carry":"#0000ff",
-        "load":1.5,"opacity":0.9,"pickup":1.5,"bend":0.1,"wet":0.8,"tooth":0.1,"alt_share":0.6,"softness":5,
+        "load":1.5,"opacity":0.9,"pickup":1.5,"bend":0.1,"wet":0.8,"tooth":0.1,"alt_share":0.6,"softness":5,"ridges":0.5,
         "clip":{"points":[[12,12],[50,12],[50,50],[12,50]],"feather":2}}});
     let p = read(&program(json!([item])));
-    assert!(matches!(p.expand().unwrap()[0].strokes[0].width, StrokeWidth::Nib(_)));
+    assert!(matches!(
+        p.expand().unwrap()[0].strokes[0],
+        Brushstroke { width: StrokeWidth::Nib(_), brush: brushwork_program::Brush { softness: Some(5.), ridges: Some(0.5), .. }, .. }
+    ));
     let mut painting = Painting::with_size(96, 64, [210u8, 184, 144].map(|v| f32::from(v) / 255.));
     painting.weave_grain = true;
     painting.keep_wet();
@@ -1020,6 +1023,7 @@ fn nib_carry_clip_and_brush_settings_reach_the_engine() {
         tooth: 0.1,
         alt_share: 0.6,
         softness: Some(5.),
+        ridges: 0.5,
         ..Sweep::new(Tool::Flat, Width::Nib(Nib { width: 14., angle: 30f32.to_radians(), edge: 0.2 }), rgb, 28)
     };
     let mut mask = Vec::new();
@@ -1059,6 +1063,27 @@ fn softness_is_optional_inherited_and_changes_only_the_strokes_that_set_it() {
     let expanded = read(&soft).expanded_program();
     assert_eq!(read(&serde_json::to_value(&expanded).unwrap()).expand().unwrap()[0].strokes, laid);
     assert_ne!(render(&read(&soft)).unwrap().rgb, render(&unset).unwrap().rgb);
+}
+
+#[test]
+fn ridges_is_optional_inherited_and_changes_only_the_strokes_that_set_it() {
+    // paintings-C13. Unset keeps the brush's own relief and writes no ridges in the expanded program.
+    // A fill inherits its named brush's relief and a stroke can override it.
+    let plain = program(json!([stroke(), fill()]));
+    let unset = read(&plain);
+    assert!(strokes(&plain).iter().all(|s| s.brush.ridges.is_none()));
+    assert!(!serde_json::to_string(&unset.expanded_program()).unwrap().contains("ridges"));
+    let mut level = plain.clone();
+    level["brushes"] = json!({"broad":{"tool":"flat","ridges":0.5}});
+    level["passes"][0]["items"][0]["stroke"]["brush"] = json!("broad");
+    level["passes"][0]["items"][0]["stroke"]["ridges"] = json!(0.0);
+    level["passes"][0]["items"][1]["fill"]["brush"] = json!("broad");
+    let laid = strokes(&level);
+    assert_eq!(laid[0].brush.ridges, Some(0.0));
+    assert!(laid[1..].iter().all(|s| s.brush.ridges == Some(0.5)));
+    let expanded = read(&level).expanded_program();
+    assert_eq!(read(&serde_json::to_value(&expanded).unwrap()).expand().unwrap()[0].strokes, laid);
+    assert_ne!(render(&read(&level)).unwrap().rgb, render(&unset).unwrap().rgb);
 }
 
 #[test]

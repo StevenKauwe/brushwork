@@ -116,6 +116,7 @@ fn new_canvas(canvas: [usize; 2]) -> Painting {
         coverage: None,
         open: None,
         opened_by: None,
+        set: None,
         sweeps: 0,
         last_ident: None,
         before_sweep: None,

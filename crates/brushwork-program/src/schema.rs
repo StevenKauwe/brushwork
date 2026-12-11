@@ -278,6 +278,8 @@ pub(crate) struct Brush<B = f32> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub softness: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub ridges: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bend: Option<B>,
