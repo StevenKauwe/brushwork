@@ -3330,7 +3330,8 @@ pub fn paint_frame_in(film: &Film, t: f64, seed: u32, origin: [usize; 2], size: 
 
 /// [`paint_frame_in`], shown as it is painted: `reveal(k, rgb)` gets the rectangle, lit, as it stands after the
 /// k-th of `steps` even steps through the frame's shapes (k = 1 .. steps - 1; their order is the painter's, back to
-/// front), and the finished rectangle is returned, exactly `paint_frame_in`'s.
+/// front). Paint laid by the observer in `begin` or `after` is included in the step ending there. With no observer
+/// the finished rectangle is exactly `paint_frame_in`'s.
 pub fn paint_frame_revealed(
     film: &Film,
     t: f64,
@@ -3338,14 +3339,15 @@ pub fn paint_frame_revealed(
     origin: [usize; 2],
     size: [usize; 2],
     steps: usize,
+    observer: Option<&mut dyn PaintObserver>,
     reveal: &mut dyn FnMut(usize, &[u8]),
 ) -> Vec<u8> {
     let record = backend() == Backend::Gpu && cfg!(not(target_arch = "wasm32"));
-    let mut observer = FrameReveal::new(origin, size, steps, reveal);
-    let mut p = observer.plan(film, t, seed, record);
+    let mut frame = FrameReveal::new(origin, size, steps, observer, reveal);
+    let mut p = frame.plan(film, t, seed, record);
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
     if let Some(r) = &p.rec {
-        for (i, count) in observer.command_counts.into_iter().enumerate() {
+        for (i, count) in frame.command_counts.into_iter().enumerate() {
             (p.col, p.thick) = gpu::render(&r.first(count));
             reveal(i + 1, &p.lit_in(origin, size));
         }
@@ -3409,12 +3411,13 @@ pub async fn paint_frame_async_revealed(
     origin: [usize; 2],
     size: [usize; 2],
     steps: usize,
+    observer: Option<&mut dyn PaintObserver>,
     reveal: &mut dyn FnMut(usize, &[u8]),
 ) -> Result<Vec<u8>, String> {
-    let mut observer = FrameReveal::new(origin, size, steps, reveal);
-    let mut p = observer.plan(film, t, seed, backend() == Backend::Gpu);
+    let mut frame = FrameReveal::new(origin, size, steps, observer, reveal);
+    let mut p = frame.plan(film, t, seed, backend() == Backend::Gpu);
     if let Some(r) = p.rec.take() {
-        for (i, count) in observer.command_counts.into_iter().enumerate() {
+        for (i, count) in frame.command_counts.into_iter().enumerate() {
             (p.col, p.thick) = gpu::render_async(&r.first(count)).await?;
             reveal(i + 1, &p.lit_in(origin, size));
         }
@@ -3423,21 +3426,28 @@ pub async fn paint_frame_async_revealed(
     Ok(p.lit_in(origin, size))
 }
 
-struct FrameReveal<'a> {
+struct FrameReveal<'observer, 'reveal> {
     items: usize,
     painted: usize,
     origin: [usize; 2],
     size: [usize; 2],
     steps: usize,
     next: usize,
-    reveal: &'a mut dyn FnMut(usize, &[u8]),
+    inner: Option<&'observer mut dyn PaintObserver>,
+    reveal: &'reveal mut dyn FnMut(usize, &[u8]),
     /// GPU command count at each step, in reveal order.
     command_counts: Vec<usize>,
 }
 
-impl<'a> FrameReveal<'a> {
-    fn new(origin: [usize; 2], size: [usize; 2], steps: usize, reveal: &'a mut dyn FnMut(usize, &[u8])) -> Self {
-        Self { items: 0, painted: 0, origin, size, steps, next: 1, reveal, command_counts: Vec::new() }
+impl<'observer, 'reveal> FrameReveal<'observer, 'reveal> {
+    fn new(
+        origin: [usize; 2],
+        size: [usize; 2],
+        steps: usize,
+        inner: Option<&'observer mut dyn PaintObserver>,
+        reveal: &'reveal mut dyn FnMut(usize, &[u8]),
+    ) -> Self {
+        Self { items: 0, painted: 0, origin, size, steps, next: 1, inner, reveal, command_counts: Vec::new() }
     }
 
     fn plan(&mut self, film: &Film, t: f64, seed: u32, record: bool) -> Painting {
@@ -3464,13 +3474,28 @@ impl<'a> FrameReveal<'a> {
     }
 }
 
-impl PaintObserver for FrameReveal<'_> {
+impl PaintObserver for FrameReveal<'_, '_> {
     fn begin(&mut self, p: &mut Painting) {
-        // A short or empty frame can have steps ending on the bare ground.
+        if let Some(inner) = &mut self.inner {
+            inner.begin(p);
+        }
+        // A short or empty frame can have steps ending before the first shape.
         self.show_steps(p);
     }
-    fn before(&mut self, _p: &Painting, _item: &Item) {}
-    fn after(&mut self, p: &mut Painting, _item: &Item) {
+    fn prepare(&mut self, p: &mut Painting, item: &Item) {
+        if let Some(inner) = &mut self.inner {
+            inner.prepare(p, item);
+        }
+    }
+    fn before(&mut self, p: &Painting, item: &Item) {
+        if let Some(inner) = &mut self.inner {
+            inner.before(p, item);
+        }
+    }
+    fn after(&mut self, p: &mut Painting, item: &Item) {
+        if let Some(inner) = &mut self.inner {
+            inner.after(p, item);
+        }
         self.painted += 1;
         self.show_steps(p);
     }
@@ -5429,7 +5454,7 @@ mod tests {
         let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
         let (origin, size) = ([0, 0], [1920, 1080]);
         let mut shown = Vec::new();
-        let frame = paint_frame_revealed(&film, 0.0, 1, origin, size, 4, &mut |k, rgb| {
+        let frame = paint_frame_revealed(&film, 0.0, 1, origin, size, 4, None, &mut |k, rgb| {
             assert_eq!(k, shown.len() + 1);
             assert_eq!(rgb.len(), size[0] * size[1] * 3);
             shown.push(rgb.to_vec());
@@ -5448,7 +5473,7 @@ mod tests {
         #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
         {
             let mut seen = 0;
-            let frame = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, origin, size, 4, &mut |k, rgb| {
+            let frame = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, origin, size, 4, None, &mut |k, rgb| {
                 assert_eq!(k, seen + 1);
                 assert!(rgb == shown[seen], "async step {k} differs");
                 seen += 1;
@@ -5456,6 +5481,53 @@ mod tests {
             .unwrap();
             assert_eq!(seen, 3);
             assert!(frame == pollster::block_on(paint_frame_async_in(&film, 0.0, 1, origin, size)).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_reveal_step_includes_the_stroke_laid_after_its_shape() {
+        struct OnOwl(Option<Stroke>);
+        impl PaintObserver for OnOwl {
+            fn before(&mut self, _p: &Painting, _item: &Item) {}
+            fn after(&mut self, p: &mut Painting, item: &Item) {
+                if item.family == "owl"
+                    && let Some(stroke) = self.0.take()
+                {
+                    p.stroke(&stroke, None);
+                }
+            }
+        }
+
+        let _style = styled(Style { cast: &["owl"], ..Style::DEFAULT });
+        let film = Film::new("dusk", 1.0, vec![Shot::new(0.0, "dusk", dusk)], "/nonexistent/dusk/film");
+        let sweep = Sweep::new(Tool::Flat, Width::Even(36.0), [0.1, 0.85, 0.2], 75);
+        let stroke = sweep_path(&[[685.0, 432.0], [835.0, 432.0]], &sweep)[0];
+        let middle = (432 * WI + 760) * 3;
+        let size = [WI, HI];
+        let mut plain = Vec::new();
+        paint_frame_revealed(&film, 0.0, 1, [0, 0], size, 4, None, &mut |_, rgb| plain.push(rgb[middle..middle + 3].to_vec()));
+        let mut shown = Vec::new();
+        let cpu =
+            paint_frame_revealed(&film, 0.0, 1, [0, 0], size, 4, Some(&mut OnOwl(Some(stroke))), &mut |_, rgb| shown.push(rgb[middle..middle + 3].to_vec()));
+        // The first owl shape is item four of five, where the third step ends.
+        assert_eq!(shown[..2], plain[..2]);
+        assert_ne!(shown[2], plain[2]);
+        assert!(cpu == paint_frame_observed(&film, 0.0, 1, &mut OnOwl(Some(stroke))));
+
+        #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
+        if test_gpu() {
+            set_backend(Backend::Gpu);
+            let gpu = pollster::block_on(paint_frame_async_revealed(&film, 0.0, 1, [0, 0], size, 4, Some(&mut OnOwl(Some(stroke))), &mut |k, rgb| {
+                if k == 3 {
+                    assert!(rgb[middle..middle + 3].iter().zip(&plain[2]).any(|(a, b)| a.abs_diff(*b) > 5));
+                }
+            }))
+            .unwrap();
+            assert_eq!(gpu.len(), cpu.len());
+            let differences = cpu.iter().zip(&gpu).map(|(a, b)| a.abs_diff(*b));
+            let diff = differences.clone().filter(|&d| d > 0).count();
+            let big = differences.filter(|&d| d > 5).count();
+            assert!(diff * 10_000 <= cpu.len() && big * 100_000 <= cpu.len(), "{diff} values differ, {big} by more than 5 levels");
         }
     }
 
