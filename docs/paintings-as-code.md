@@ -127,13 +127,23 @@ scattered ones cannot.
   averaged into one colour (three clusters can hide a small dark). Steer a passage by its L* spread and its
   clusters, not its mean. Where the reference sets a light beside a dark, lay them as patches that touch, each in its
   own mixture; touches of both laid wet, or one mixture at the mean, give the middle colour he never painted.
+- Plan a passage's spread as smooth value bands first, then carry its hues in passages of one value: each hue in its
+  own patches (about 20 px), within 1.5 L* of its band. Hues pushed apart touch by touch average to grey at the
+  viewing distance, even when the clusters at 1:1 are right.
+- Before choosing a passage's colour families, measure it at `--clusters 7`. At four, the means hide which axis the
+  variety runs along (a stack's drum varies in redness and value, not in blueness: violet touches beside its reds
+  print as camouflage).
+- Know each named mixture's own L* before planning bands with it: render a strip of swatches, one per mixture, and
+  `impression sample` each. A mixture's name says little about its value.
 - Under a broken layer the lay-in shows. Long level sweeps of several colours print through the touches as rows:
   lay a field's lay-in in short crossing sweeps, in the passage's middle values.
 - Complements in one mixture grey each other. That is how to make a grey, and how to lose a vibrating field: keep a
   field's pinks and greens as separate touches, close in value, rather than one mixed colour.
 - To quiet a family of touches that reads as camouflage without losing its hues, make each member a palette mixture
   of itself and the family's own mixture (palette entries can mix named mixtures). Quiet only where the reference is
-  quiet; elsewhere it kills the colour variety his has.
+  quiet; elsewhere it kills the colour variety his has. Judge "quiet" at the viewing distance, not by the report's
+  colour variety: a cell of his can score high variety from fine hue shifts and the photographed relief and still
+  read as one smooth passage. Quieting such a passage costs handling and is still right.
 - `tooth` decides how much a stroke skips the canvas's raised grain, so it depends on the weave. On a fine weave
   (`weave` about 0.03), tooth 0.5 lays nothing on bare canvas, 0.3 leaves sparse specks, and 0.15-0.2 gives a broken
   dry pull.
@@ -179,7 +189,8 @@ plan → write the program → render → impression → look → one revision �
   brushwork. Never trade handling away for colour: fix colour with the colour of strokes, not by making them
   smaller, softer or more numerous.
 - **Look as well as measure.** Open the diagnostics image (reference | painting | heat map) every revision and the full
-  painting every few. The metric points at where; you decide what.
+  painting every few. The metric points at where; you decide what. Look at 1:1 and at the score's working size
+  (768 px wide, 0.64× for a 1200 px canvas), his beside yours: spots, rows and greyed hues that 1:1 hides show there.
 - **Keep the better version.** Copy the program before a risky change (`program.r07.json`); if the change made the
   thing it was aimed at worse, go back.
 - **Record each revision** in the decision record: intent, evidence (component scores and the cells), keep or revert.
