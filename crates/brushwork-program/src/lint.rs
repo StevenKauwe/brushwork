@@ -98,8 +98,8 @@ fn advice(rule: &str) -> (&'static str, &'static str) {
             "the light at wet 0 without softness keeps its value but lands as a hard slab on top of the form (Milkmaid: colour -0.018, value -0.023); a crest reads as a stripe; none of these mends a half-tone keyed too dark",
         ),
         "thickness-inverted" => (
-            "raise load in the lights and at the focus (2.5-4, divided by clamp(width/40, 0.3, 1.5)), keep darks and background at 0.3-0.5",
-            "in this engine thick paint means bristle ridges and bright lips, stronger with body: smooth, fused lights (Vermeer's) turn stripy; look at 1:1",
+            "raise load in the lights and at the focus (2.5-4; ridged paint divided by clamp(width/40, 0.3, 1.5), level paint with `ridges` 0 as is), keep darks and background at 0.3-0.5",
+            "ridged thick paint shows bristle ridges and bright lips, stronger with body: for smooth, fused lights (Vermeer's) lay them with `ridges` 0; look at 1:1",
         ),
         _ => ("space a carry stroke's points 1-3 px apart (resample the path)", "none known: the stroke's shape stays, only its colour steps get finer"),
     }

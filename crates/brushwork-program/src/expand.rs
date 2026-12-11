@@ -49,6 +49,7 @@ impl Names<'_> {
             alt_share: fields.alt_share.or(base.alt_share).unwrap_or(ALT_SHARE),
             bend: bend.or(base.bend).unwrap_or(0.),
             softness: fields.softness.or(base.softness),
+            ridges: fields.ridges.or(base.ridges),
             end,
         })
     }
@@ -89,6 +90,9 @@ fn check_brush<B>(brush: &schema::Brush<B>, bend: Option<f32>, path: &str) -> Re
     }
     if let Some(soft) = brush.softness {
         check_number(soft, soft > 0. && soft <= 600., &format!("{path}.softness"), "softness must be greater than 0 and at most 600 px")?;
+    }
+    if let Some(ridges) = brush.ridges {
+        check_number(ridges, (0.0..=1.0).contains(&ridges), &format!("{path}.ridges"), "ridges must be from 0 to 1")?;
     }
     Ok(())
 }
@@ -254,6 +258,7 @@ impl From<Brushstroke> for Item {
                 tooth: Some(b.tooth),
                 alt_share: Some(b.alt_share),
                 softness: b.softness,
+                ridges: b.ridges,
                 end: b.end,
                 bend: Some(b.bend),
             },

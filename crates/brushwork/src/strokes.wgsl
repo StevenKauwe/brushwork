@@ -13,7 +13,7 @@ struct Cmd {
     kind: u32,
     clip_off: u32, clip_ox: i32, clip_oy: i32, clip_w: u32, clip_h: u32,
     end_cut: u32, end_k: f32,
-    pad0: u32, pad1: u32, pad2: u32, pad3: u32, pad4: u32, pad5: u32, pad6: u32, pad7: u32,
+    ridges: f32, pad1: u32, pad2: u32, pad3: u32, pad4: u32, pad5: u32, pad6: u32, pad7: u32,
 };
 
 @group(0) @binding(0) var<storage, read> cmds: array<Cmd>;
@@ -28,6 +28,8 @@ override WI: u32 = 1920u;
 override HI: u32 = 1080u;
 const PI: f32 = 3.14159265358979323846;
 const STEADY_PICKUP: f32 = 0.18;
+// Level thickness per unit of load, as in lib.rs's LEVEL.
+const LEVEL: f32 = 0.56;
 
 fn h32(x0: u32) -> u32 {
     var x = x0;
@@ -318,7 +320,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wi
         }
         let cover = a * s.opacity;
         c0 = c0 + (c - c0) * cover;
-        let lay = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + s.lips * lip) * s.knife_k * s.size_k * s.ridge_k;
+        let ridged = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + s.lips * lip) * s.knife_k * s.size_k * s.ridge_k;
+        let lay = ridged + (1.0 - s.ridges) * (s.load * LEVEL * s.knife_k * s.ridge_k - ridged);
         th = th + (lay - th) * cover;
     }
     col[i * 3u] = c0.x;

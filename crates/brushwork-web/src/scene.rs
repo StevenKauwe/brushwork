@@ -183,6 +183,7 @@ pub fn stroke(col: Col, width: f64, seed: u32, path: Vec<[f64; 2]>) -> Brushstro
             alt_share: ALT_SHARE,
             bend: 0.0,
             softness: None,
+            ridges: None,
             end: None,
         },
     }
