@@ -20,8 +20,7 @@ impl Fixture {
         fs::create_dir(&dir).unwrap();
         stripes(0).save(dir.join("reference.png")).unwrap();
         stripes(1).save(dir.join("painting.png")).unwrap();
-        // Replace the fixture with docs/handling/sargent.json once the paintings PR lands.
-        fs::write(dir.join(PROFILE), include_bytes!("fixtures/sargent-profile.json")).unwrap();
+        fs::write(dir.join(PROFILE), include_bytes!("../../../docs/handling/sargent.json")).unwrap();
         Self(dir)
     }
 

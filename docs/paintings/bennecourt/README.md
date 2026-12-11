@@ -25,7 +25,7 @@ It renders in about 2.6 s on one CPU. Every stroke was laid by code:
 ```sh
 cargo build --locked --release -p brushwork-program -p impression
 target/release/brushwork-program render docs/paintings/bennecourt/program.json out.png
-target/release/impression compare docs/paintings/bennecourt/reference.jpg out.png --view-deg 15
+target/release/impression compare docs/paintings/bennecourt/reference.jpg out.png --profile docs/handling/monet.json
 ```
 
 `replay.json` holds the render's RGB SHA-256 on `aarch64-apple-darwin`. `crates/brushwork-program/tests/paintings.rs` checks it there; on other targets it checks the stroke count, the size, and that two renders agree.
