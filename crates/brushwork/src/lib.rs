@@ -281,6 +281,14 @@ pub struct Painting {
     /// How much of the paint at each pixel is still wet (0 to 1), when kept (`keep_wet`): fresh paint is open;
     /// `dry` sets it.
     open: Option<Vec<f32>>,
+    /// Which sweep (its number in `sweeps`) last painted each pixel, or 0 for a whole stroke.
+    opened_by: Option<Vec<u32>>,
+    /// Sweeps laid since paint began to be kept wet (`keep_wet`), counting from 1: the number `opened_by` holds.
+    sweeps: u32,
+    /// The `part` ident of the last stroke laid, while paint is kept wet.
+    last_ident: Option<u32>,
+    /// Colour and openness at each pixel just before the sweep in `opened_by` first painted it.
+    before_sweep: Option<Vec<[f32; 4]>>,
     /// Where the canvas sits on a larger one it is a window onto (`with_origin`): its weave is that one's.
     origin: [usize; 2],
 }
@@ -331,7 +339,8 @@ pub struct Stroke {
     pub pickup: f32,
     /// How much the brush works into paint that is still wet under it (0 to 1): at each pixel the colour it lays
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
-    /// lays its own colour over whatever is there. Needs `keep_wet`.
+    /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
+    /// the sweep, so its joints do not show. Needs `keep_wet`.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -440,6 +449,10 @@ impl Painting {
             lean: None,
             coverage: None,
             open: None,
+            opened_by: None,
+            sweeps: 0,
+            last_ident: None,
+            before_sweep: None,
             origin: [0, 0],
         }
     }
@@ -473,6 +486,10 @@ impl Painting {
             lean: Some(ground),
             coverage: None,
             open: None,
+            opened_by: None,
+            sweeps: 0,
+            last_ident: None,
+            before_sweep: None,
             origin: [0, 0],
         }
     }
@@ -536,13 +553,19 @@ impl Painting {
     /// this is opt-in, changes no pixels by itself and is kept by CPU strokes only.
     pub fn keep_wet(&mut self) {
         self.open = Some(vec![0.0; self.col.len()]);
+        self.opened_by = Some(vec![0; self.col.len()]);
+        self.sweeps = 0;
+        self.last_ident = None;
+        self.before_sweep = Some(vec![[0.0; 4]; self.col.len()]);
     }
 
     /// End the session by setting all open paint kept by `keep_wet`. The next stroke goes onto dry paint.
     pub fn dry(&mut self) {
-        if let Some(open) = &mut self.open {
+        if let (Some(open), Some(opened_by)) = (&mut self.open, &mut self.opened_by) {
             open.fill(0.0);
+            opened_by.fill(0);
         }
+        self.last_ident = None;
     }
 
     /// How much paint at each pixel is still open (0 to 1, row by row), if kept by `keep_wet`.
@@ -574,6 +597,10 @@ impl Painting {
             lean: None,
             coverage: None,
             open: None,
+            opened_by: None,
+            sweeps: 0,
+            last_ident: None,
+            before_sweep: None,
             origin: [0, 0],
         }
     }
@@ -598,6 +625,19 @@ impl Painting {
             s
         };
         self.strokes += 1;
+        let sweep_tag = match (self.open.is_some(), s.part) {
+            (true, Some((ident, lands, _))) => {
+                if lands || self.last_ident != Some(ident) {
+                    self.sweeps = self.sweeps.wrapping_add(1).max(1);
+                }
+                self.last_ident = Some(ident);
+                Some(self.sweeps)
+            }
+            _ => {
+                self.last_ident = None;
+                None
+            }
+        };
         let (id, _lands, _lifts) = match s.part {
             Some((id, a, b)) => (id, a, b),
             None => (self.strokes, true, true),
@@ -808,6 +848,7 @@ impl Painting {
             return;
         }
         let bristles: Vec<[f32; 5]> = (-1..=nbi).map(bristle).collect();
+        let mut wet_paint = self.open.as_mut().zip(self.opened_by.as_mut()).zip(self.before_sweep.as_mut());
         for y in y0..=y1 {
             let dy = y as f32 + 0.5 - s.c[1];
             let Some((ua, ub)) = span(cs, dy * sn, along_max) else {
@@ -927,11 +968,23 @@ impl Painting {
                         c[k] = ((own + (under[k] - own) * pick) * tone).clamp(0.0, 1.0);
                     }
                 }
+                let mix_from = wet_paint.as_mut().map(|((open, opened_by), before_sweep)| {
+                    let [r, g, b] = self.col[i];
+                    let here = [r, g, b, open[i]];
+                    if let Some(tag) = sweep_tag {
+                        if opened_by[i] != tag {
+                            before_sweep[i] = here;
+                        }
+                        before_sweep[i]
+                    } else {
+                        here
+                    }
+                });
                 if s.wet > 0.0 {
-                    let open = self.open.as_ref().expect("a wet stroke needs Painting::keep_wet first");
-                    let m = (s.wet * open[i] * (0.55 + 0.45 * r2)).min(0.9);
+                    let [r, g, b, openness] = mix_from.expect("a wet stroke needs Painting::keep_wet first");
+                    let m = (s.wet * openness * (0.55 + 0.45 * r2)).min(0.9);
                     if m > 0.004 {
-                        c = km_mix(c, self.col[i], m);
+                        c = km_mix(c, [r, g, b], m);
                     }
                 }
                 let cover = a * s.opacity;
@@ -941,8 +994,9 @@ impl Painting {
                 if let Some(cv) = self.coverage.as_mut() {
                     cv.a[i] += (1.0 - cv.a[i]) * cover;
                 }
-                if let Some(open) = self.open.as_mut() {
+                if let Some(((open, opened_by), _)) = wet_paint.as_mut() {
                     open[i] += (1.0 - open[i]) * cover;
+                    opened_by[i] = sweep_tag.unwrap_or(0);
                 }
                 // thickness: most where the loaded brush lands, least where it lifts; a new stroke flattens what it crosses
                 let lay = s.load * ((0.6 + 0.4 * r1) * ridge * (1.0 - 0.6 * whole) + lips * lip) * knife_k * size_k * ridge_k;
@@ -2569,7 +2623,8 @@ pub struct Sweep<'a> {
     pub pickup: f32,
     /// How much the brush works into paint that is still wet under it (0 to 1): at each pixel the colour it lays
     /// is mixed, as pigment, with the paint there in proportion to `wet` and how open that paint is. 0 (the default)
-    /// lays its own colour over whatever is there. Needs `keep_wet`.
+    /// lays its own colour over whatever is there. A sweep's later pieces mix with the paint that was there before
+    /// the sweep, so its joints do not show. Needs `keep_wet`.
     pub wet: f32,
     pub load: f32,
     /// How high above the surface a dry brush skims, in paint thickness (as `thick`): 0 (the default) touches
@@ -6246,6 +6301,82 @@ mod tests {
         }
         assert!(on_ground > 1000);
         assert_eq!(into.coverage(), into.open_paint());
+    }
+
+    #[test]
+    fn a_wet_sweeps_joints_do_not_show() {
+        let _style = styled(Style::DEFAULT);
+        let (mut into, _) = blue_band_and_yellow_stroke();
+        let (mut over, _) = blue_band_and_yellow_stroke();
+        let yellow = Sweep { wet: 0.7, ..Sweep::new(Tool::Flat, Width::Even(30.0), [0.98, 0.78, 0.04], 23) };
+        let pieces = sweep_path(&[[6.0, 60.0], [96.0, 60.0], [186.0, 60.0]], &yellow);
+        let [first, second] = pieces.as_slice() else { panic!("expected two pieces") };
+        let first_end = first.c[0] + first.len / 2.0;
+        let second_start = second.c[0] - second.len / 2.0;
+        let joint = ((first_end + second_start) / 2.0).round() as usize;
+        for s in &pieces {
+            into.stroke(s, None);
+            over.stroke(&Stroke { wet: 0.0, ..*s }, None);
+        }
+
+        // Average the same middle bristles at the overlap and on either side, all over open blue.
+        let mean = |p: &Painting, x: usize| {
+            let w = p.size()[0];
+            let mut sum = [0.0; 3];
+            for y in 54..66 {
+                for rgb in &p.col[y * w + x - 2..y * w + x + 2] {
+                    for k in 0..3 {
+                        sum[k] += rgb[k];
+                    }
+                }
+            }
+            sum.map(|v| v / (12.0 * 4.0))
+        };
+        let left = mean(&into, joint - 12);
+        let right = mean(&into, joint + 12);
+        let middle = mean(&into, joint);
+        let side_mean = std::array::from_fn(|k| (left[k] + right[k]) / 2.0);
+        let joint_contrast = contrast(middle, side_mean);
+        let side_contrast = contrast(left, right);
+        let green = |[r, g, b]: [f32; 3]| g - r.max(b);
+        let wet_green = green(left);
+        let dry_green = green(mean(&over, joint - 12));
+        assert!(wet_green > dry_green + 0.1, "green excess over blue was {wet_green:.6} wet and {dry_green:.6} dry");
+        assert!(
+            joint_contrast <= side_contrast + 0.01,
+            "at x={joint} joint contrast {joint_contrast:.6}, side contrast {side_contrast:.6}, joint RGB {middle:?}, side mean {side_mean:?}, green excess {wet_green:.6} wet / {dry_green:.6} dry"
+        );
+    }
+
+    #[test]
+    fn a_wet_stroke_laid_again_works_into_its_own_first_coat() {
+        let _style = styled(Style::DEFAULT);
+        let (mut once, _) = blue_band_and_yellow_stroke();
+        let (mut twice, _) = blue_band_and_yellow_stroke();
+        let yellow = Sweep { wet: 0.7, ..Sweep::new(Tool::Flat, Width::Even(30.0), [0.98, 0.78, 0.04], 23) };
+        let pieces = sweep_path(&[[6.0, 60.0], [96.0, 60.0], [186.0, 60.0]], &yellow);
+        assert_eq!(pieces.len(), 2);
+        for s in &pieces {
+            once.stroke(s, None);
+            twice.stroke(s, None);
+        }
+        for s in &pieces {
+            twice.stroke(s, None);
+        }
+
+        let w = once.size()[0];
+        let margin = 0.053; // Half the smallest red increase measured over the middle of the band.
+        for y in 54..66 {
+            for x in 86..106 {
+                let i = y * w + x;
+                let red_once = once.col[i][0];
+                let red_twice = twice.col[i][0];
+                assert!(
+                    red_twice > red_once + margin,
+                    "at ({x}, {y}) red was {red_once:.6} after one coat and {red_twice:.6} after two, expected an increase greater than {margin}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -114,6 +114,10 @@ fn new_canvas(canvas: [usize; 2]) -> Painting {
         lean: None,
         coverage: None,
         open: None,
+        opened_by: None,
+        sweeps: 0,
+        last_ident: None,
+        before_sweep: None,
         origin: [0, 0],
     }
 }
