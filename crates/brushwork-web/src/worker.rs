@@ -79,14 +79,16 @@ impl PaintObserver for Strokes<'_> {
         while let Some((mark, rest)) = self.remaining.split_first() {
             match mark {
                 Mark::Stroke(stroke) => {
-                    stroke.lay_lit(painting, &|q, col| {
-                        self.painted
-                            .iter()
-                            .rev()
-                            .find(|(shape, _)| shape.kind != Kind::Shadow && contains(&shape.pts, q))
-                            .and_then(|(_, light)| light.as_ref())
-                            .map_or(col, |light| light.lit(col, q))
-                    });
+                    // A stroke takes one shape's light all along it, that of the topmost earlier shape under the
+                    // middle of its path, at each piece's own place: it turns with that shape. (Lit as whichever
+                    // shape lay under each piece, a stroke crossing from one shape to the next changed colour in a
+                    // step at the boundary.)
+                    let middle = stroke.path.get(stroke.path.len() / 2);
+                    let under = middle.and_then(|&q| self.painted.iter().rev().find(|(shape, _)| shape.kind != Kind::Shadow && contains(&shape.pts, q)));
+                    match under.and_then(|(_, light)| light.as_ref()) {
+                        Some(light) => stroke.lay_lit(painting, &|q, col| light.lit(col, q)),
+                        None => stroke.lay(painting),
+                    };
                 }
                 Mark::Glint(stroke) => {
                     stroke.lay(painting);
@@ -397,7 +399,11 @@ mod tests {
     #[test]
     fn a_stroke_across_a_form_turns_with_it() {
         let col = 0x3E6E9E;
-        let painted = probe_frame(SUBJECT, Some(Mark::Stroke(probe(col, LONG))), SUNSET);
+        // (a small shape after the stroke, so the subject's light reaches the observer inside the frame's loop, not
+        // only after its last item)
+        let after =
+            Mark::Shape(Shape { col: rgb(0x9DA6C6), subject: false, outline: false, kind: Kind::Plain, id: 9, pts: rect_pts(1800.0, 40.0, 60.0, 40.0) });
+        let painted = probe_frame_with(SUBJECT, vec![Mark::Stroke(probe(col, LONG)), after], SUNSET);
         let reference = probe_frame(col, None, SUNSET);
         let fifths = [15, 29, 43, 57, 71].map(|from| delta_e(core_mean(&painted, LONG, from, from + 14), core_mean(&reference, LONG, from, from + 14)));
         let worst = fifths.into_iter().fold(0.0, f64::max);
