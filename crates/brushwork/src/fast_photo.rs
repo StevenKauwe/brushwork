@@ -110,8 +110,10 @@ fn new_canvas(canvas: [usize; 2]) -> Painting {
         view: 1.0,
         varnish: crate::VARNISH,
         weave: crate::WEAVE,
+        body: BODY,
         lean: None,
         coverage: None,
+        open: None,
         origin: [0, 0],
     }
 }
@@ -455,8 +457,8 @@ fn light(p: &Painting) -> Vec<u8> {
     };
     out.par_chunks_mut(wi * 3).enumerate().for_each(|(y, row)| {
         for x in 0..wi {
-            let gx = (hgt(x + 1, y) - hgt(x.saturating_sub(1), y)) * 1.9 * BODY * p.view;
-            let gy = (hgt(x, y + 1) - hgt(x, y.saturating_sub(1))) * 1.9 * BODY * p.view;
+            let gx = (hgt(x + 1, y) - hgt(x.saturating_sub(1), y)) * 1.9 * p.body * p.view;
+            let gy = (hgt(x, y + 1) - hgt(x, y.saturating_sub(1))) * 1.9 * p.body * p.view;
             let inv = 1.0 / (gx * gx + gy * gy + 1.0).sqrt();
             let n = [-gx * inv, -gy * inv, inv];
             let diff = (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]) / l[2];
@@ -466,7 +468,7 @@ fn light(p: &Painting) -> Vec<u8> {
             // a little richer, as varnished paint is
             let grey = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
             for k in 0..3 {
-                let v = (grey + (c[k] - grey) * p.varnish) * shade + spec.max(0.0) * 0.30 * BODY;
+                let v = (grey + (c[k] - grey) * p.varnish) * shade + spec.max(0.0) * 0.30 * p.body;
                 row[x * 3 + k] = (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
             }
         }
