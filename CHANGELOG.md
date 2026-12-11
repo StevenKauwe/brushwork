@@ -20,6 +20,8 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 - `tooth`: a dry brush meets an irregular canvas grain (fine tooth, coarser slubs, rougher and smoother patches)
   instead of the lit weave's regular grid, so it breaks into ragged flecks rather than a dotted halftone (pixel changes
   only for strokes with tooth).
+- `Painting::weave_grain` lights the canvas on an irregular grain instead of the thread lattice; brushwork-program
+  turns it on (pixel changes only for program canvases; films and photos keep the lattice).
 - With `keep_wet`, a sweep's overlapping pieces cover a pixel once, so a sweep below full opacity shows no joints;
   brushwork-program always keeps it (pixel changes only for canvases that keep wet paint).
 - `brushwork-kit::marks`: dependency-free, renderer-neutral plans for lightweight bristle strokes, progressive

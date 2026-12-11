@@ -30,6 +30,7 @@ fn canvas(program: &Program, ground: [f32; 3]) -> Painting {
     painting.weave = c.weave;
     painting.varnish = c.varnish;
     painting.body = c.body;
+    painting.weave_grain = true;
     painting.keep_wet();
     painting
 }
