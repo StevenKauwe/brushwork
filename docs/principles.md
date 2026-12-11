@@ -47,11 +47,12 @@ on The Milkmaid it found the right places while its fixes were not a recipe. Loo
   paint finds it. A fill with `edge: "lost"` thins out over its `feather`. Keep crisp edges only where the picture
   needs them. (measured: [paintings-as-code](paintings-as-code.md#1--plan-in-passes), ledger paintings-C7)
 - **A light into open darker paint dissolves**, even at low wet: L* 71 at wet 0.25 into an open L* 33 landed at 55.
-  Wet 0 or a dry pass keeps its value, but alone gives a hard slab on top of the form. `lint`: light-into-open-dark.
+  Lay it at wet 0 or on a dry pass, with `softness` so it doesn't land as a hard slab. `lint`: light-into-open-dark.
   (measured: ledger milkmaid-B2; journal 20261211T1508Z-principles)
-- **A soft side on set paint takes three strokes**: a half-tone open over the dark, the light into it at wet about
-  0.35, a narrow crest of the light at wet 0: a 22 px side at full value. The half-tone must sit between the two;
-  one barely lighter than the dark still sinks the light. (measured: journal 20261211T1046Z-soft-edge-probe)
+- **A soft side on set paint**: one stroke with `softness` (the side fades over about 0.6 x softness; keep the width
+  over twice it), or three strokes: a half-tone open over the dark, the light into it at wet about 0.35, a crest at
+  wet 0. The half-tone must sit between the two. (measured: journal 20261211T1046Z-soft-edge-probe, ledger
+  paintings-B22)
 - **A plane that must hold its value goes in at wet 0.3 or less** (a dark into a middle tone); each further 0.1 costs
   about 2 L*. (measured: ledger sargent-C5)
 

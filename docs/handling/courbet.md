@@ -67,6 +67,7 @@ No pigment analysis of the reference was found. Two sources give the range:
 `palettes` gives one list per period, built from those. The umbers and siennas are Golden's full-strength oil
 drawdowns (`pigments_note`). `ivory black` is set darker than Golden's (`#141312`, about L* 6, against their 18.9): the
 reference's cave measures L* 3 in the Met's photograph, and the engine can't mix darker than its darkest pigment.
+For the cave's very deepest note use `lamp black (masstone)` (L* 2.8), the same assumption one step further.
 
 The picture is dark and greyed. Its lights are not white: the brightest foam is L* 89, slightly yellow, and most of it
 L* 70-80. Grey and warm the white with a little yellow ochre and raw umber. Raw umber and black are strong under

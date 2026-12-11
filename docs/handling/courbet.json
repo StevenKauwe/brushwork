@@ -46,6 +46,7 @@
   "pigments": {
     "lead white": "#f2eee3",
     "ivory black": "#141312",
+    "lamp black (masstone)": "#0a0a0b",
     "raw umber": "#353027",
     "burnt umber": "#3b312c",
     "yellow ochre": "#c8963e",
@@ -61,11 +62,12 @@
     "French ultramarine (masstone)": "#1d255d",
     "cobalt blue": "#1f4fa8"
   },
-  "pigments_note": "Raw umber, burnt umber, raw sienna and burnt sienna are oil masstones from Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full RGB of the full-strength drawdowns: raw umber PBr7 53 48 39, burnt umber PBr7 59 49 44, raw sienna PY43 154 95 37, burnt sienna PR102 102 45 24; https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The viridian and ultramarine masstones are from the same table, as in the other profiles. Ivory black there is L* 18.9 (#2e2f2f); the reference's cave measures L* 3 in the Met photograph and the engine can't mix darker than its darkest pigment, so 'ivory black' here is set to #141312 (L* about 6), an assumption for the deepest note. The other swatches are the ones the other profiles use. Which pigments he used in the reference is not reported in any source opened here: the list is built from the pigments found in the National Gallery's Courbet still life (1871-2) and the tones Herding lists as his.",
+  "pigments_note": "Raw umber, burnt umber, raw sienna and burnt sienna are oil masstones from Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full RGB of the full-strength drawdowns: raw umber PBr7 53 48 39, burnt umber PBr7 59 49 44, raw sienna PY43 154 95 37, burnt sienna PR102 102 45 24; https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The viridian and ultramarine masstones are from the same table, as in the other profiles. Ivory black there is L* 18.9 (#2e2f2f); the reference's cave measures L* 3 in the Met photograph and the engine can't mix darker than its darkest pigment, so 'ivory black' here is set to #141312 (L* about 6), an assumption for the deepest note. The other swatches are the ones the other profiles use. Which pigments he used in the reference is not reported in any source opened here: the list is built from the pigments found in the National Gallery's Courbet still life (1871-2) and the tones Herding lists as his. lamp black (masstone) (#0a0a0b, L* 2.8) goes below ivory black's L* 6 for the cave's deepest note (L* 3): the same assumption, one step further.",
   "palettes": {
     "1859-1863": [
       "lead white",
       "ivory black",
+      "lamp black (masstone)",
       "raw umber",
       "burnt umber",
       "yellow ochre",
@@ -80,6 +82,7 @@
     "1864-1866 Franche-Comte and the coast": [
       "lead white",
       "ivory black",
+      "lamp black (masstone)",
       "raw umber",
       "burnt umber",
       "yellow ochre",
@@ -97,6 +100,7 @@
     "1869-1877 seas, still lifes and exile": [
       "lead white",
       "ivory black",
+      "lamp black (masstone)",
       "yellow ochre",
       "red earth",
       "burnt sienna",

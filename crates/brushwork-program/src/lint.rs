@@ -91,8 +91,8 @@ fn finding(rule: &'static str, section: &str, at: String, strokes: usize, near: 
 fn advice(rule: &str) -> (&'static str, &'static str) {
     match rule {
         "light-into-open-dark" => (
-            "lay the light as a soft side in three strokes: a half-tone into the dark, the light into it at wet about 0.35, a narrow crest of the light at wet 0; or lay the light on a dry pass",
-            "the light at wet 0 alone keeps its value but lands as a hard slab on top of the form, not turning into it (Milkmaid: colour -0.018, value -0.023)",
+            "lay the light at wet 0 with `softness` (about a third of its width) for a soft side at full value, or as three strokes: a half-tone into the dark, the light into it at wet about 0.35, a narrow crest at wet 0",
+            "the light at wet 0 without softness keeps its value but lands as a hard slab on top of the form (Milkmaid: colour -0.018, value -0.023); a crest reads as a stripe; none of these mends a half-tone keyed too dark",
         ),
         "thickness-inverted" => (
             "raise load in the lights and at the focus (2.5-4, divided by clamp(width/40, 0.3, 1.5)), keep darks and background at 0.3-0.5",

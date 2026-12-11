@@ -39,6 +39,7 @@
   "pigments": {
     "lead white": "#f2eee3",
     "bone black": "#161515",
+    "lamp black (masstone)": "#0a0a0b",
     "yellow ochre": "#c8963e",
     "red earth": "#8f3b22",
     "brown earth": "#3f2618",
@@ -55,11 +56,12 @@
     "French ultramarine (masstone)": "#1d255d",
     "emerald green": "#20a36c"
   },
-  "pigments_note": "The two '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks.",
+  "pigments_note": "The two '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks. lamp black (masstone) (#0a0a0b, L* 2.8) is set for the very deepest darks, below bone black's L* 7: a carbon black is the darkest paint there is, but no measured oil drawdown opened here is this dark (Williamsburg ivory black is L* 18.9), so it is an assumption for the deepest note.",
   "palettes": {
     "1877-1886 Paris": [
       "lead white",
       "bone black",
+      "lamp black (masstone)",
       "yellow ochre",
       "red earth",
       "brown earth",
@@ -85,6 +87,7 @@
     "1886-1907 portraits and studies": [
       "lead white",
       "bone black",
+      "lamp black (masstone)",
       "yellow ochre",
       "red earth",
       "brown earth",

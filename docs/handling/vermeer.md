@@ -93,6 +93,9 @@ The swatches are this profile's choices, not measured pigments (`pigments_note`)
   (a* 1-5). Use `natural ultramarine (masstone)` for glazes and deep folds.
 - The photograph's deepest darks (tablecloth, apron folds) reach L* 2-9. Mixtures of charcoal black stop near L* 16, so
   `bone black` is in the *Milkmaid* palette for those darks only, although no source reports it in this picture.
+  Bone black's mixtures stop at L* 7-8; for the darkest notes (the tablecloth's darkest half, L* 2-3) use
+  `lamp black (masstone)`, a carbon black set at L* 2.8: with `natural ultramarine (masstone)` it reaches L* 3-5 at
+  C* under 2. Use it only there.
 
 Lead white is weak in Kubelka-Munk mixing against umber and ultramarine: the lit wall needs about 40 parts of white to
 one of umber and black. Write each mixture from the pigments the analysis names, as two to four pigments, and name it
@@ -121,6 +124,7 @@ from `impression sample` on the Rijksmuseum image, 1200 px wide). Treat them as 
 | skirt red | madder lake 2, red ochre 0.5, bone black 1.5 | `#291f22` | `#371518` (skirt below the apron) |
 | tablecloth light | natural ultramarine 1, lead white 2.5, charcoal black 0.8, yellow ochre 0.4 | `#395057` | `#50676c` |
 | tablecloth dark | bone black 3, natural ultramarine (masstone) 1, raw umber 0.3 | `#18191a` | `#122026` |
+| tablecloth deepest | lamp black (masstone) 3, natural ultramarine (masstone) 1 | `#0c0d0e` | `#050811` (darkest half, L* 2-3) |
 | floor | red ochre 2, raw umber 1.2, charcoal black 0.3 | `#5d4430` | `#593421` |
 | bread crust | yellow ochre 2, raw umber 0.8, red ochre 0.4, lead white 0.6 | `#926d3f` | `#916d48` |
 | bread dot | lead white 8, yellow ochre 0.5, red ochre 0.1, raw umber 0.1 | `#dbc396` | `#d5bd99` (light cluster on the bread) |

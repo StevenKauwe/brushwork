@@ -119,7 +119,7 @@ impl<'a> Strokes<'a> {
         } else {
             let points: Vec<_> = shape.pts.iter().map(|p| p.map(|v| v as f32)).collect();
             if clip_bounds(&points, painting.size()).is_some() {
-                let clipped = Brushstroke { clip: Some(Arc::new(Region { points, feather: 0.0 })), ..stroke.clone() };
+                let clipped = Brushstroke { clip: Some(Arc::new(Region { points, feather: 0.0, smooth: false })), ..stroke.clone() };
                 lay(&clipped, painting);
             }
         }
