@@ -1,4 +1,4 @@
-//! The painting worker receives `[shapes: Float32Array, seed, width, height, backend, light, from, steps]`.
+//! The painting worker receives `[marks: Float32Array, seed, width, height, backend, light, from, steps]`.
 //! It posts progress (a number from 0 to 1) and `["step", pixels, k, steps]` as it paints, then
 //! `[pixels, milliseconds, backend]`. Each set of pixels is the region's RGBA in a `Uint8ClampedArray`.
 //!
@@ -15,11 +15,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
+use brushwork::{PaintObserver, Painting};
+use brushwork_paint::Item;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
 
-use crate::scene;
+use crate::scene::{self, Mark};
 
 thread_local! {
     /// The last progress posted, so the page gets a message per 2 % rather than per shape.
@@ -52,33 +54,53 @@ fn rgba(rgb: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Paint `shapes` (given in the `w` x `h` region's own pixels) on the CPU and return the region as RGBA.
-pub fn paint(shapes: Vec<scene::Shape>, light: scene::Light, seed: u32, w: usize, h: usize) -> Vec<u8> {
-    brushwork::set_style(scene::STYLE);
-    let film = scene::film(shapes, light, w as f64);
-    let size = [w.min(brushwork::WI), h.min(brushwork::HI)];
-    rgba(&brushwork::paint_frame_in(&film, 0.0, seed, [0, 0], size))
+/// The marks still to paint. The film paints each shape and the observer lays the strokes that follow it.
+struct Strokes<'a>(&'a [Mark]);
+
+impl PaintObserver for Strokes<'_> {
+    fn begin(&mut self, painting: &mut Painting) {
+        // (a shape of fewer than three points is never recorded, so no item will come for it: pass over it, or the
+        // strokes after it would wait for it and never be laid)
+        loop {
+            match self.0.split_first() {
+                Some((Mark::Stroke(stroke), rest)) => {
+                    stroke.lay(painting);
+                    self.0 = rest;
+                }
+                Some((Mark::Shape(shape), rest)) if shape.pts.len() < 3 => self.0 = rest,
+                _ => break,
+            }
+        }
+    }
+
+    fn before(&mut self, _painting: &Painting, _item: &Item) {}
+
+    fn after(&mut self, painting: &mut Painting, item: &Item) {
+        let Some((Mark::Shape(shape), rest)) = self.0.split_first() else { return };
+        let prefix = if shape.subject { "subject" } else { "ground" };
+        if item.family.strip_prefix(prefix).and_then(|id| id.parse().ok()) == Some(shape.id) {
+            self.0 = rest;
+            self.begin(painting);
+        }
+    }
+}
+
+/// Paint `marks` (given in the `w` x `h` region's own pixels) on the CPU and return the region as RGBA.
+pub fn paint(marks: Vec<Mark>, light: scene::Light, seed: u32, w: usize, h: usize) -> Vec<u8> {
+    paint_revealed(marks, light, seed, w, h, 1, &mut |_, _| {})
 }
 
 /// [`paint`] with the region's RGBA shown after each intermediate step through the shapes.
-pub fn paint_revealed(
-    shapes: Vec<scene::Shape>,
-    light: scene::Light,
-    seed: u32,
-    w: usize,
-    h: usize,
-    steps: usize,
-    reveal: &mut dyn FnMut(usize, &[u8]),
-) -> Vec<u8> {
+pub fn paint_revealed(marks: Vec<Mark>, light: scene::Light, seed: u32, w: usize, h: usize, steps: usize, reveal: &mut dyn FnMut(usize, &[u8])) -> Vec<u8> {
     brushwork::set_style(scene::STYLE);
-    let film = scene::film(shapes, light, w as f64);
+    let film = scene::film(&marks, light, w as f64);
     let size = [w.min(brushwork::WI), h.min(brushwork::HI)];
-    rgba(&brushwork::paint_frame_revealed(&film, 0.0, seed, [0, 0], size, steps, &mut |k, rgb| reveal(k, &rgba(rgb))))
+    rgba(&brushwork::paint_frame_revealed(&film, 0.0, seed, [0, 0], size, steps, Some(&mut Strokes(&marks)), &mut |k, rgb| reveal(k, &rgba(rgb))))
 }
 
 /// One paint request from the page.
 struct Request {
-    shapes: Vec<scene::Shape>,
+    marks: Vec<Mark>,
     seed: u32,
     w: usize,
     h: usize,
@@ -92,7 +114,7 @@ impl Request {
     fn from(data: &JsValue) -> Request {
         let msg = js_sys::Array::from(data);
         Request {
-            shapes: scene::decode(&js_sys::Float32Array::new(&msg.get(0)).to_vec()),
+            marks: scene::decode(&js_sys::Float32Array::new(&msg.get(0)).to_vec()),
             seed: msg.get(1).as_f64().unwrap_or(1.0) as u32,
             w: msg.get(2).as_f64().unwrap_or(1024.0) as usize,
             h: msg.get(3).as_f64().unwrap_or(576.0) as usize,
@@ -165,9 +187,13 @@ async fn paint_request(r: Request) -> (Vec<u8>, &'static str) {
     if GPU.with(Cell::get) == Gpu::Ready && !r.cpu {
         brushwork::set_style(scene::STYLE);
         brushwork::set_backend(brushwork::Backend::Gpu);
-        let film = scene::film(r.shapes.clone(), r.light, r.w as f64);
+        let film = scene::film(&r.marks, r.light, r.w as f64);
         let size = [r.w.min(brushwork::WI), r.h.min(brushwork::HI)];
-        match brushwork::paint_frame_async_revealed(&film, 0.0, r.seed, [0, 0], size, r.steps, &mut |k, rgb| reveal(k, &rgba(rgb))).await {
+        match brushwork::paint_frame_async_revealed(&film, 0.0, r.seed, [0, 0], size, r.steps, Some(&mut Strokes(&r.marks)), &mut |k, rgb| {
+            reveal(k, &rgba(rgb))
+        })
+        .await
+        {
             Ok(rgb) => return (rgba(&rgb), "gpu"),
             Err(why) => {
                 let fails = FAILS.with(|f| f.replace(f.get() + 1)) + 1;
@@ -178,7 +204,7 @@ async fn paint_request(r: Request) -> (Vec<u8>, &'static str) {
         }
     }
     brushwork::set_backend(brushwork::Backend::Cpu);
-    (paint_revealed(r.shapes, r.light, r.seed, r.w, r.h, r.steps, &mut reveal), "cpu")
+    (paint_revealed(r.marks, r.light, r.seed, r.w, r.h, r.steps, &mut reveal), "cpu")
 }
 
 /// Work through the queued requests, one at a time (looking for the GPU first, if that is still to be done).
@@ -252,7 +278,7 @@ mod tests {
         let (w, h) = (768, 432);
         let shapes = scene::sample(w as f64, h as f64);
         let light = scene::Light::default();
-        let whole = brushwork::paint_frame(&scene::film(shapes.clone(), light, w as f64), 0.0, 1);
+        let whole = brushwork::paint_frame(&scene::film(&shapes, light, w as f64), 0.0, 1);
         let page = paint(shapes, light, 1, w, h);
         assert_eq!(page.len(), w * h * 4);
         for y in 0..h {
@@ -262,5 +288,75 @@ mod tests {
                 assert_eq!(page[j..j + 4], [whole[i], whole[i + 1], whole[i + 2], 255], "page pixel at ({x}, {y})");
             }
         }
+    }
+
+    #[test]
+    fn a_stroke_between_two_shapes_changes_only_its_path() {
+        use brushwork_kit::{rect_pts, rgb};
+        let (w, h) = (768, 432);
+        let light = scene::Light::default();
+        let left = scene::Shape { col: rgb(0x22325f), subject: false, outline: false, kind: scene::Kind::Plain, id: 11, pts: rect_pts(40., 60., 150., 300.) };
+        let right = Mark::Shape(scene::Shape { col: rgb(0xb5652f), subject: true, id: 77, pts: rect_pts(560., 60., 150., 300.), ..left });
+        let left = Mark::Shape(left);
+        let width = 24.0;
+        let stroke = Mark::Stroke(scene::stroke(rgb(0xd9663a), width, 0x85ab_3217, vec![[270., 216.], [498., 216.]]));
+        let shapes = paint(vec![left.clone(), right.clone()], light, 1, w, h);
+        let marks = vec![left, stroke, right];
+        let painted = paint(marks.clone(), light, 1, w, h);
+        let middle = (216 * w + 384) * 4;
+        assert_ne!(painted[middle..middle + 4], shapes[middle..middle + 4]);
+        for (i, (a, b)) in painted.as_chunks::<4>().0.iter().zip(shapes.as_chunks::<4>().0).enumerate() {
+            let (x, y) = ((i % w) as f64 + 0.5, (i / w) as f64 + 0.5);
+            if (x - x.clamp(270., 498.)).hypot(y - 216.) > 3.0 * width {
+                assert_eq!(a, b, "pixel ({x}, {y}) away from the stroke");
+            }
+        }
+        let mut seen = vec![];
+        let revealed = paint_revealed(marks, light, 1, w, h, 4, &mut |k, pixels| {
+            seen.push(k);
+            // With two shapes the first step ends just after the left one and its stroke.
+            assert_eq!(pixels[middle..middle + 4], painted[middle..middle + 4]);
+        });
+        assert_eq!(seen, [1, 2, 3]);
+        assert!(revealed == painted);
+    }
+
+    #[test]
+    fn a_stroke_after_a_shape_too_small_to_paint_is_still_laid() {
+        use brushwork_kit::{rect_pts, rgb};
+        let (w, h) = (768, 432);
+        let light = scene::Light::default();
+        let shape = scene::Shape { col: rgb(0x22325f), subject: true, outline: false, kind: scene::Kind::Plain, id: 5, pts: rect_pts(40., 60., 150., 300.) };
+        // two points: the film records nothing for it
+        let sliver = Mark::Shape(scene::Shape { id: 6, pts: vec![[300., 100.], [320., 110.]], ..shape.clone() });
+        let stroke = Mark::Stroke(scene::stroke(rgb(0xe8b866), 24.0, 0x1234_5678, vec![[270., 216.], [498., 216.]]));
+        let alone = paint(vec![Mark::Shape(shape.clone())], light, 1, w, h);
+        let painted = paint(vec![Mark::Shape(shape), sliver, stroke], light, 1, w, h);
+        let middle = (216 * w + 384) * 4;
+        assert_ne!(painted[middle..middle + 4], alone[middle..middle + 4]);
+    }
+
+    #[test]
+    fn a_shape_covers_an_earlier_stroke_and_a_later_stroke_paints_over_it() {
+        use brushwork_kit::{rect_pts, rgb};
+        let (w, h) = (768, 432);
+        let light = scene::Light::default();
+        let shape = Mark::Shape(scene::Shape {
+            col: rgb(0x22325f),
+            subject: true,
+            outline: false,
+            kind: scene::Kind::Plain,
+            id: 23,
+            pts: rect_pts(248., 116., 272., 200.),
+        });
+        let stroke = Mark::Stroke(scene::stroke(rgb(0xe8b866), 24.0, 0xfedc_9871, vec![[120., 216.], [648., 216.]]));
+        let alone = paint(vec![shape.clone()], light, 1, w, h);
+        let under = paint(vec![stroke.clone(), shape.clone()], light, 1, w, h);
+        let over = paint(vec![shape, stroke], light, 1, w, h);
+        let outside = (216 * w + 180) * 4;
+        assert_ne!(under[outside..outside + 4], alone[outside..outside + 4]);
+        let middle = (216 * w + 384) * 4;
+        assert_eq!(under[middle..middle + 4], alone[middle..middle + 4]);
+        assert_ne!(over[middle..middle + 4], alone[middle..middle + 4]);
     }
 }

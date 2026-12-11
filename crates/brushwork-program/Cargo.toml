@@ -7,10 +7,27 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["cli"]
+cli = ["dep:image", "dep:sha2"]
+
+[[bin]]
+name = "brushwork-program"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "cli"
+required-features = ["cli"]
+
+[[test]]
+name = "paintings"
+required-features = ["cli"]
+
 [dependencies]
 brushwork.workspace = true
 brushwork-kit.workspace = true
-image.workspace = true
+image = { workspace = true, optional = true }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
-sha2.workspace = true
+sha2 = { workspace = true, optional = true }
