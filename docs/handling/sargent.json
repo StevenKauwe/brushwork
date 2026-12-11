@@ -51,8 +51,11 @@
     "cerulean": "#2b7bb2",
     "French ultramarine": "#283487",
     "viridian": "#1d6b5a",
+    "viridian (masstone)": "#264b40",
+    "French ultramarine (masstone)": "#1d255d",
     "emerald green": "#20a36c"
   },
+  "pigments_note": "The two '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks.",
   "palettes": {
     "1877-1886 Paris": [
       "lead white",

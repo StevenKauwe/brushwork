@@ -41,6 +41,10 @@ alone make a strong blue; a little vermilion or madder greys it toward his viole
 greys viridian). Most of his colours are greyer than a first mixture (`{"mix": [["cobalt blue", 1], ["lead white", 3]]}`), named for what it paints. The engine mixes the parts as
 pigment (Kubelka-Munk), so blue and yellow make green, not grey.
 
+For dark greens and blues (shadowed foliage, reflections under the banks) use the masstones, `viridian (masstone)`
+and `French ultramarine (masstone)`: the plain swatches are lighter than a full-strength oil drawdown
+(`pigments_note`). Thick paint renders 2-3 L* above its mixture because its relief catches light.
+
 ## Brushes and marks
 
 Flat hog-hair brushes ("long thin hog-hair brushes", as Rashdall reported in 1888), 1-2 cm wide at Bennecourt (about

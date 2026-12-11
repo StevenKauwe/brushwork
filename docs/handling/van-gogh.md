@@ -193,9 +193,13 @@ form. No detail below the stroke: a poppy is one dab. No colour the reference ha
   some bristles) and `carry` (the colour turning along the stroke). A third streak needs a second stroke.
 - **Half-dry paint.** He reworked "after the paint had partially dried". The engine knows paint as open or set; the
   profile treats the reworking as set (`"dry": true`).
-- **The darkest darks.** Prussian blue with carmine at full load renders at about L* 22-27; the photographed cypress
-  darks reach L* 14-22 (ledger paintings-C9, unproven). Key the darks as low as the paint goes and keep the values
-  above them in step.
+- **The darkest darks.** Mix greens and blues for the darks from the masstones, `viridian (masstone)` and
+  `French ultramarine (masstone)`: the plain swatches are lighter than a full-strength oil drawdown. With them,
+  viridian 3 + Prussian blue 1 + chrome yellow 0.3 mixes to about L* 26 with his green hue (a* -14), and Prussian
+  blue + viridian to about L* 22. Thick paint renders 2-3 L* above its mixture because its relief catches light. The
+  photographed cypress's darkest tenth (L* 12) is below any oil masstone and comes from the photograph's relief
+  shadows and varnish: key the darks as low as the paint goes and keep the values above them in step (ledger
+  paintings-C9, resolved as data; the remainder is the photograph).
 - **The weave.** Above about 0.02 the canvas lights as a regular diagonal hatch (ledger paintings-C8, being fixed).
 - **Faded colour.** The engine paints a colour as it is mixed; the reference shows his lakes faded. The profile paints
   the faded state, because that is what is measured.

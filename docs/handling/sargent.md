@@ -58,7 +58,9 @@ What analysis found:
 `palettes` gives one list per period. `brown earth` and `red earth` stand for the iron-oxide browns and reds the Met
 found; the exact kinds aren't identified. `bone black` is set darker than monet.json's ivory black (`#161515`), for
 two reasons: his blacks are the deepest note in the picture, and the engine can't mix darker than its darkest
-pigment. *Egyptian Woman*'s hood measures `#15171d` in the Met's photograph.
+pigment. *Egyptian Woman*'s hood measures `#15171d` in the Met's photograph. For dark greens and blues use the
+masstones, `viridian (masstone)` and `French ultramarine (masstone)`: the plain swatches are lighter than a
+full-strength oil drawdown (`pigments_note`).
 
 Mix plenty. "You do not want dabs of colour," he said, "you want plenty of paint to paint with" (Heyneman). Haley's
 note says the same: "Do not starve your palette." He painted with no medium beyond the first rub-in: "The thicker you
