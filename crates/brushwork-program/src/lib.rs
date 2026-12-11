@@ -1,0 +1,111 @@
+//! A painting written as JSON, expanded into seeded brushstrokes and laid on the CPU.
+
+mod cli;
+mod color;
+mod expand;
+mod generate;
+mod region;
+mod render;
+mod schema;
+
+use std::{fmt, sync::Arc};
+
+use brushwork::Tool;
+use serde::{Deserialize, Serialize};
+
+#[doc(hidden)]
+pub use cli::run_cli;
+pub use region::Region;
+pub use render::{Frame, Rendered, render, render_with};
+pub use schema::Program;
+
+#[derive(Debug)]
+pub struct Error(String);
+
+impl Error {
+    fn at(path: &str, message: impl fmt::Display) -> Self {
+        Self(format!("{path}: {message}"))
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Nib {
+    pub width: f32,
+    /// Degrees from the positive x axis, with y increasing down the canvas.
+    pub angle: f32,
+    pub edge: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StrokeWidth {
+    Even(f32),
+    Points(Vec<f32>),
+    Nib(Nib),
+}
+
+/// One whole sweep. Serde writes a single stroke item, including its outer "stroke" key.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, into = "schema::Item", try_from = "schema::Item")]
+pub struct Brushstroke {
+    pub seed: u32,
+    pub path: Vec<[f32; 2]>,
+    pub width: StrokeWidth,
+    pub color: [f32; 3],
+    pub alt: [f32; 3],
+    pub carry: Option<[f32; 3]>,
+    pub brush: Brush,
+    pub clip: Option<Arc<Region>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Brush {
+    pub tool: Tool,
+    pub load: f32,
+    pub opacity: f32,
+    pub pickup: f32,
+    pub wet: f32,
+    pub tooth: f32,
+    pub alt_share: f32,
+    pub bend: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExpandedPass {
+    pub name: String,
+    pub dry: bool,
+    pub strokes: Vec<Brushstroke>,
+}
+
+const MAX_STROKES: usize = 200_000;
+
+fn check_number(value: f32, valid: bool, path: &str, requirement: &str) -> Result<(), Error> {
+    if !value.is_finite() || !valid {
+        return Err(Error::at(path, requirement));
+    }
+    Ok(())
+}
+
+fn check_width(value: f32, path: &str) -> Result<(), Error> {
+    check_number(value, value > 0. && value <= 1200., path, "width must be greater than 0 and at most 1200 px")
+}
+
+fn check_points(points: &[[f32; 2]], min: usize, path: &str) -> Result<(), Error> {
+    if !(min..=4096).contains(&points.len()) {
+        return Err(Error::at(path, format!("expected {min} to 4096 points")));
+    }
+    for (i, p) in points.iter().enumerate() {
+        if !p.iter().all(|n| n.is_finite()) {
+            return Err(Error::at(&format!("{path}[{i}]"), "coordinates must be finite"));
+        }
+    }
+    Ok(())
+}
