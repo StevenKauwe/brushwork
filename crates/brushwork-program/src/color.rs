@@ -15,8 +15,23 @@ pub(crate) fn hex(rgb: [f32; 3]) -> Color {
     Named::Name(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
-fn srgb(rgb: [u8; 3]) -> [f32; 3] {
+pub(crate) fn srgb(rgb: [u8; 3]) -> [f32; 3] {
     rgb.map(|v| f32::from(v) / 255.)
+}
+
+fn linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+pub(crate) fn lab(rgb: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = rgb.map(|c| linear(c.clamp(0., 1.)));
+    let xyz = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883];
+    let f = xyz.map(|t| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16. / 116. });
+    [116. * f[1] - 16., 500. * (f[0] - f[1]), 200. * (f[1] - f[2])]
+}
+
+pub(crate) fn lightness(rgb: [f32; 3]) -> f32 {
+    lab(rgb)[0]
 }
 
 pub(crate) struct Palette<'a> {
