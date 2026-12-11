@@ -1062,6 +1062,40 @@ fn softness_is_optional_inherited_and_changes_only_the_strokes_that_set_it() {
 }
 
 #[test]
+fn a_knife_end_reaches_the_engine_and_only_the_knife_takes_it() {
+    // paintings-B15. `end` (degrees) is the engine's `Sweep::end` (radians); unset keeps the knife's own ends and
+    // writes nothing; a brush other than the knife refuses it, named or inline.
+    use brushwork::{Painting, Sweep, Tool, Width, sweep_path};
+    let slab = json!({"stroke":{"seed":9,"tool":"knife","path":[[20,32],[76,32]],"width":20,"color":"#e8e0d0","end":25}});
+    let p = read(&program(json!([slab])));
+    let laid = p.expand().unwrap().remove(0).strokes;
+    assert_eq!(laid[0].brush.end, Some(25.));
+    assert_eq!(read(&serde_json::to_value(p.expanded_program()).unwrap()).expand().unwrap()[0].strokes, laid);
+    let mut painting = Painting::with_size(96, 64, [210u8, 184, 144].map(|v| f32::from(v) / 255.));
+    painting.weave_grain = true;
+    painting.keep_wet();
+    let sweep = Sweep { end: Some(25f32.to_radians()), ..Sweep::new(Tool::Knife, Width::Even(20.), [232u8, 224, 208].map(|v| f32::from(v) / 255.), 9) };
+    for piece in sweep_path(&[[20., 32.], [76., 32.]], &sweep) {
+        painting.stroke(&piece, None);
+    }
+    assert_eq!(render(&p).unwrap().rgb, painting.lit());
+    let mut own = slab.clone();
+    own["stroke"].as_object_mut().unwrap().remove("end");
+    let own = read(&program(json!([own])));
+    assert!(!serde_json::to_string(&own.expanded_program()).unwrap().contains("\"end\""));
+    assert_ne!(render(&own).unwrap().rgb, render(&p).unwrap().rgb);
+    let mut flat = slab.clone();
+    flat["stroke"]["tool"] = json!("flat");
+    let error = Program::from_json(&program(json!([flat])).to_string()).unwrap_err().to_string();
+    assert!(error.starts_with("passes[0].items[0].stroke.end:"), "{error}");
+    let mut named = program(json!([{"stroke":{"seed":9,"brush":"flat","path":[[20,32],[76,32]],"width":20,"color":"#e8e0d0","end":0}}]));
+    named["brushes"] = json!({"flat":{"tool":"flat"}});
+    assert!(Program::from_json(&named.to_string()).unwrap_err().to_string().starts_with("passes[0].items[0].stroke.end:"));
+    named["brushes"] = json!({"flat":{"tool":"flat","end":0}});
+    assert!(Program::from_json(&named.to_string()).unwrap_err().to_string().starts_with("brushes.flat.end:"));
+}
+
+#[test]
 fn a_smooth_region_round_trips_and_paints_a_curve() {
     // paintings-B21. `smooth` is written back only when set, survives expansion into each clipped stroke, and
     // changes what an 8-point ellipse's fill covers.

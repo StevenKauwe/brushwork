@@ -173,7 +173,18 @@ pub fn stroke(col: Col, width: f64, seed: u32, path: Vec<[f64; 2]>) -> Brushstro
         alt: col.map(|c| eight(c.round() * 0.86)),
         carry: None,
         clip: None,
-        brush: Brush { tool: Tool::Filbert, load: 1.0, opacity: 1.0, pickup: 0.3, wet: 0.0, tooth: 0.0, alt_share: ALT_SHARE, bend: 0.0, softness: None },
+        brush: Brush {
+            tool: Tool::Filbert,
+            load: 1.0,
+            opacity: 1.0,
+            pickup: 0.3,
+            wet: 0.0,
+            tooth: 0.0,
+            alt_share: ALT_SHARE,
+            bend: 0.0,
+            softness: None,
+            end: None,
+        },
     }
 }
 

@@ -45,6 +45,7 @@ All fields in a named brush are optional. A stroke or generator may name one wit
 | `tooth` | Height at which a dry brush skims the relief | 0, from 0 to 2 |
 | `alt_share` | Fraction of bristles carrying the alternate colour | 0.22 (`ALT_SHARE`), from 0 to 1 |
 | `bend` | Curvature within each piece | 0, from −2 to 2. Scatter can sample a range |
+| `end` | Knife only: cut both ends straight at this many degrees from square across the stroke, parallel to each other and as soft as the sides | The knife's own rounded, slanted ends. From −60 to 60; 0 is square. Any other tool refuses it |
 | `softness` | Width in pixels over which each side of the stroke fades in, inside its width | The tool's own margin (flat 1.2 + 0.03 × width, filbert 2.2 + 0.03 × width, round 0.55 + 0.14 × width up to 1.4, knife 0.8). Greater than 0, at most 600 |
 
 A region has required `points`, an array of 3 through 4096 `[x,y]` number pairs, optional `feather`, a nonnegative distance in pixels (default 0), and optional `smooth`, a boolean (default false). The last vertex connects to the first. A region reference accepts its name or the inline object.

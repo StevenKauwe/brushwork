@@ -33,8 +33,13 @@ impl Names<'_> {
         };
         check_brush(fields, bend, path)?;
         let tool = fields.tool.as_ref().or(base.tool.as_ref()).ok_or_else(|| Error::at(&format!("{path}.tool"), "a stroke needs a tool"))?;
+        let tool = parse_tool(tool, path)?;
+        let end = fields.end.or(base.end);
+        if end.is_some() && tool != Tool::Knife {
+            return Err(Error::at(&format!("{path}.end"), "end is for the knife"));
+        }
         Ok(Brush {
-            tool: parse_tool(tool, path)?,
+            tool,
             load: fields.load.or(base.load).unwrap_or(1.),
             opacity: fields.opacity.or(base.opacity).unwrap_or(1.),
             pickup: fields.pickup.or(base.pickup).unwrap_or(0.),
@@ -43,6 +48,7 @@ impl Names<'_> {
             alt_share: fields.alt_share.or(base.alt_share).unwrap_or(ALT_SHARE),
             bend: bend.or(base.bend).unwrap_or(0.),
             softness: fields.softness.or(base.softness),
+            end,
         })
     }
 }
@@ -58,9 +64,7 @@ fn parse_tool(name: &str, path: &str) -> Result<Tool, Error> {
 }
 
 fn check_brush<B>(brush: &schema::Brush<B>, bend: Option<f32>, path: &str) -> Result<(), Error> {
-    if let Some(tool) = &brush.tool {
-        parse_tool(tool, path)?;
-    }
+    let tool = brush.tool.as_deref().map(|t| parse_tool(t, path)).transpose()?;
     for (field, value, min, max) in [
         ("load", brush.load, 0., 4.),
         ("opacity", brush.opacity, 0., 1.),
@@ -74,6 +78,12 @@ fn check_brush<B>(brush: &schema::Brush<B>, bend: Option<f32>, path: &str) -> Re
             && !(min..=max).contains(&value)
         {
             return Err(Error::at(&format!("{path}.{field}"), format!("expected {min} to {max}")));
+        }
+    }
+    if let Some(end) = brush.end {
+        check_number(end, (-60.0..=60.0).contains(&end), &format!("{path}.end"), "end must be -60 to 60 degrees")?;
+        if tool.is_some_and(|t| t != Tool::Knife) {
+            return Err(Error::at(&format!("{path}.end"), "end is for the knife"));
         }
     }
     if let Some(soft) = brush.softness {
@@ -225,6 +235,7 @@ impl From<Brushstroke> for Item {
                 tooth: Some(b.tooth),
                 alt_share: Some(b.alt_share),
                 softness: b.softness,
+                end: b.end,
                 bend: Some(b.bend),
             },
         })

@@ -131,6 +131,10 @@ scattered ones cannot.
 - Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
   Lay lights over a pass with `"dry": true`, or with `wet` 0. Wet touches also spread wider than their width (the
   melt), so a small wet mark swells a little: check small marks at 1:1.
+- A knife slab ends round, landing and lifting on a slanted curve. For a plane cut off straight, as a knife leaves a
+  rock face, give it `end`: 0 cuts both ends square, an angle up to 60 degrees cuts them obliquely and parallel. No
+  clip polygon per slab is needed. The cut takes about `tan(end) x width` of the slab's length, so keep slabs longer
+  than that.
 - The darkest a mixture paints is about its darkest pigment's swatch: bone black stops near L* 7. Profiles with a
   black carry `lamp black (masstone)` (L* 2.8) for the very deepest notes, such as a black tablecloth at L* 2-3.
 - Judge softness at 1:1 by eye. The handling score can rise as passages blur, and his touches stay distinct with soft

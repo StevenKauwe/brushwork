@@ -74,6 +74,7 @@ impl Brushstroke {
             alt_share: b.alt_share,
             bend: b.bend,
             softness: b.softness,
+            end: b.end.map(f32::to_radians),
             ..Sweep::new(b.tool, width, self.color, self.seed)
         };
         let carried;

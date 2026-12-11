@@ -4,6 +4,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `Stroke::end`, `Sweep::end` and brushwork-program's knife field `end` (`Brush::end`, degrees): cut a stroke's ends
+  straight, square or at an angle, both ends parallel and as soft as its sides, instead of the brush's own rounded,
+  slanted landing and lift-off (paintings-B15). None (the default) keeps today's ends, so there are **no pixel
+  changes** for strokes that do not set it; strokes.wgsl mirrors the cut. The program format takes it on the knife
+  only. **Breaking for `Stroke`, `Sweep` and `brushwork_program::Brush` literals without `..`**: add `end: None`.
 - Handling profiles: `lamp black (masstone)` (`#0a0a0b`, renders L* 2.8) in the Vermeer, Sargent, Courbet and Monet
   profiles, beside their bone or ivory black in each palette that has one (paintings-C9). With ultramarine masstone it
   mixes to L* 3-5 at C* under 2, where bone black's mixtures stopped at L* 8. Data only: existing pigments keep their

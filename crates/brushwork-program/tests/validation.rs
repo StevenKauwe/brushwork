@@ -134,6 +134,8 @@ fn brush_ranges_and_required_tool() {
         ("bend", 2.01),
         ("softness", 0.0),
         ("softness", 600.01),
+        ("end", 60.01),
+        ("end", -60.01),
     ] {
         let mut p = example();
         p["brushes"]["unused"][field] = json!(value);
