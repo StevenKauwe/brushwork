@@ -32,7 +32,9 @@ Write down, in the program's `notes` or your decision record:
 2. **The value plan**: squint (look at `impression`'s thumbnail): three to five value masses and their shapes. Most
    failures are here.
 3. **The colour families**: the few colour families and their temperature contrasts. Sample a colour from the
-   reference only to start a mixture; then name it after the pigments the profile allows.
+   reference only to start a mixture; then name it after the pigments the profile allows. Most references are far
+   greyer than a first mixture: greys come from a complement in the mix (a little red in a green, orange in a blue),
+   not from black.
 4. **The handling**: from the profile and the reference itself, which marks each area wants (long level pulls, dabs,
    dry drags, wet blends), their size relative to the canvas, and where the ground shows.
 
@@ -46,6 +48,20 @@ Take the pass order from the profile. A pass has one job and is judged on it. A 
    largest areas first. Set `dry: true` on a pass that starts a new session (wet-on-dry, as on another day).
 4. **Accents**: the few decisive touches the profile allows. Fewest strokes, biggest effect.
 
+**Broken colour is close in value and varied in hue.** Touches side by side that differ in value read as a busy
+pattern, dots of pure hue on a ground; touches that share a value and differ in hue mix in the eye into a vibrating
+colour. Key each area's touches to that area's value first, then vary their hue.
+
+**Vary the touch by area.** A field of one touch, one size and one spacing everywhere reads as confetti. Cover the
+big areas first with broad wet strokes (the lay-in, worked wet into each other where the profile says so), then lay
+smaller touches only where the eye goes. Sky, water and distance usually want fewer, longer, softer marks than the
+centre of interest.
+
+**Edges are lost and found.** Where two neighbouring areas are close in value, let their strokes cross the boundary
+and the edge go; keep a crisp edge only where the picture needs one. A region's polygon is a scaffold: clipped
+strokes take its edge, and a straight polygon side reads as a ruled line. Feather regions, and lay contours with
+strokes that follow the form and end ragged.
+
 Regions (`regions`) are scaffolds: name each mass once and reuse it to clip strokes and feed generators. Generators
 (`fill`, `scatter`) take a seed; each touch's seed comes from its place, so you can grow a region without the other
 strokes moving. A generator's `colors` are weighted, so one `scatter` can lay a field of broken colour; its `alt`
@@ -55,14 +71,45 @@ Generators are for fields. Where the drawing is the point (an edge that turns a 
 bank), lay explicit `stroke`s with their own paths and widths: a few placed strokes carry a picture that thousands of
 scattered ones cannot.
 
+## Paint facts that are easy to miss
+
+- `width` is a stroke's body: its ends taper and its sides are soft, so strokes laid side by side at their nominal
+  width leave seams; overlap them by about half to make a solid passage.
+- A `fill` keeps a cell only if the cell's centre is inside its region, and its cells jitter. Run a region past the
+  canvas edge where the paint should reach it. For a lay-in that covers, use `spacing` about 0.45 x `width` and a
+  load about 0.6, or two coats with different seeds.
+- Paint laid with `wet` above 0 over paint that is still open mixes into it: a light laid wet into a dark dissolves.
+  Lay lights over a pass with `"dry": true`, or with `wet` 0.
+- There is no "this region minus that one": lay a field's touches before the things that stand on it, or shape the
+  field's region round them.
+- Try brushes and mixtures on small test programs (a 300 px canvas renders in milliseconds); `expand` prints every
+  colour resolved to hex. Tests are not revisions.
+
+## Reading the report
+
+`impression compare` prints and writes JSON:
+- `colour` = exp(-mean ΔE / 10), where ΔE (CIEDE2000) is taken per pixel after both images are blurred as the eye
+  sees them from the viewing distance (S-CIELAB). Mean ΔE 5 gives .61, 10 gives .37. Touches that don't sit where the
+  reference's touches sit cost colour even when an area's mean is right, so above about .5 it mostly measures that;
+  use it, and the cells' hue hints, to find drift.
+- `value` = SSIM of lightness on a thumbnail 64 px on its long side: local mean, local contrast and structure. Right
+  average values with the wrong local contrast (too flat, or too contrasty) score low. `lightness_offset` is the
+  painting's mean L* minus the reference's (positive: too light).
+- `handling` = per cell, 1 - (0.25 direction + 0.15 mark scale + 0.30 fine texture + 0.30 colour variety), averaged.
+  `scale_ref`/`scale_paint`: which of five octave bands holds most of the mark energy (0 is the finest), so "marks
+  coarser" means the painting's marks there are bigger than the reference's. `variety_ref`/`variety_paint`: the
+  effective number of colours in the cell. `texture_ratio`: fine lightness detail, painting over reference.
+- `cells` (a 6-column grid; `impression grid` draws it) with each cell's hints; `worst` names the five worst.
+- `overall` is a geometric mean of the three, a convenience only.
+
 ## 2 · The loop
 
 ```
 plan → write the program → render → impression → look → one revision → repeat
 ```
 
-- **One change per revision**, aimed at the weakest component or the worst cells in the report, in this order of
-  priority: value structure, then colour, then handling. A painting whose values are wrong is not rescued by
+- **One aim per revision** (it may take several edits), aimed at the weakest component or the worst cells in the
+  report, in this order of priority: value structure, then colour, then handling. A painting whose values are wrong is not rescued by
   brushwork. Never trade handling away for colour: fix colour with the colour of strokes, not by making them
   smaller, softer or more numerous.
 - **Look as well as measure.** Open the diagnostics image (reference | painting | heat map) every revision and the full

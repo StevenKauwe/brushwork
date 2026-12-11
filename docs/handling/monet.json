@@ -105,7 +105,7 @@
       "cobalt violet"
     ]
   },
-  "mixing": "Mix each colour from one or two pigments and lead white, rarely three (Roy 2007: 'single pigments, or perhaps just two pigments together', often with lead white). Write mixtures as {\"mix\": [[pigment, parts], ...]} in the program's palette, named for what they are ('stack shadow', 'sky at the horizon'). No black after the 1870s: darks are deep mixtures of blue, madder, viridian.",
+  "mixing": "Mix each colour from one or two pigments and lead white, rarely three (Roy 2007: 'single pigments, or perhaps just two pigments together', often with lead white). Write mixtures as {\"mix\": [[pigment, parts], ...]} in the program's palette, named for what they are ('stack shadow', 'sky at the horizon'). No black after the 1870s: darks are deep mixtures of blue, madder, viridian. Under pigment mixing one pigment with white gives a strong tint; his greys come from a touch of the complement in the mix (vermilion or madder in a cobalt sky, rose madder or cobalt violet in viridian), so three pigments are normal for a grey.",
   "marks": {
     "note": "sizes as a share of the canvas width; Bennecourt 1-2 cm flats (1-2 %); Etretat on 100 cm: 3 mm roofs, 5 mm waves, 10 mm foreground",
     "fine": [
@@ -128,8 +128,8 @@
   "brushes": {
     "lay-in flat": {
       "tool": "flat",
-      "load": 0.35,
-      "opacity": 0.85,
+      "load": 0.6,
+      "opacity": 1.0,
       "pickup": 0.2,
       "wet": 0.25
     },
@@ -188,12 +188,20 @@
       "tool": "round",
       "load": 1.4,
       "opacity": 1.0
+    },
+    "veil": {
+      "tool": "filbert",
+      "load": 0.6,
+      "opacity": 0.55,
+      "tooth": 0.05
     }
   },
   "brush_notes": {
     "comma": "two-point touches only: bend bows each piece of a sweep",
     "dry drag": "over dried ridges only; lays nothing on bare canvas",
-    "scumble": "catches the canvas threads on bare ground; breaks over thin paint"
+    "scumble": "catches the canvas threads on bare ground; breaks over thin paint",
+    "lay-in flat": "covers only when fills are tight: spacing about 0.45 x width, or two coats",
+    "veil": "pale colour broken thinly over stronger colour (the late veils): low opacity, two-point strokes"
   },
   "passes": {
     "1860s-1870s": [
@@ -260,6 +268,8 @@
     ]
   },
   "rules": [
+    "Broken colour is close in value and varied in hue: touches side by side share a value and differ in hue.",
+    "Vary the touch: broad wet strokes for sky, water and distance first; smaller touches only where the eye goes.",
     "Strokes follow the plane: level on still water, upright for reflections, along the cone of a stack, sickle-shaped in foliage.",
     "Shadows are colour, not black: cool (cobalt, violet) against warm light (cadmium, vermilion, madder).",
     "Complements side by side: an orange touch in a blue field, a cool rim on a warm form.",

@@ -8,8 +8,9 @@ the same for every painter; nothing here changes the engine, the program format 
 
 Monet painted the light on things more than the things. Three habits carry most of that:
 
-1. **Colour is broken, not blended.** Separate touches of different hues sit side by side and mix in the eye from a
-   step back: an orange touch in a blue field, a cool rim on a warm stack. Washington's catalogue says the dabs of
+1. **Colour is broken, not blended, and close in value.** Separate touches of different hues sit side by side and mix
+   in the eye from a step back: an orange touch in a blue field, a cool rim on a warm stack. The touches share a value:
+   it is the hue that varies. Touches that jump in value read as Seurat's dots, not his haze. Washington's catalogue says the dabs of
    *The Bridge at Argenteuil* cohere at about ten feet; for its 80 cm width that is a view about 15 degrees wide, so
    judge his impression at `--view-deg 15`, and also look close up, where each touch must stay legible.
 2. **Every area gets its own mark.** "In the water, quick, fluid skips of the brush mimic the lapping surface. In the
@@ -35,7 +36,9 @@ cobalt, vert émeraude, et c'est tout" (to Georges Durand-Ruel; *vert émeraude*
 violet, ultramarine, cerulean, chrome yellow; and in the 1860s ivory black, yellow ochre and earths too (Bennecourt).
 Roy found him using "single pigments, or perhaps just two pigments together", often with lead white. So, in a program:
 put the period's pigments from `pigments` in the palette and write every colour as a mixture of one or two of them with
-white (`{"mix": [["cobalt blue", 1], ["lead white", 3]]}`), named for what it paints. The engine mixes the parts as
+white, and a touch of the complement where the reference is grey (the engine mixes as pigment, so cobalt and white
+alone make a strong blue; a little vermilion or madder greys it toward his violet-grey; rose madder or cobalt violet
+greys viridian). Most of his colours are greyer than a first mixture (`{"mix": [["cobalt blue", 1], ["lead white", 3]]}`), named for what it paints. The engine mixes the parts as
 pigment (Kubelka-Munk), so blue and yellow make green, not grey.
 
 ## Brushes and marks
@@ -47,13 +50,14 @@ on the foreground beach. `marks` gives those sizes as a share of the canvas widt
 
 | brush | for | the paint |
 |---|---|---|
-| lay-in flat | the masses, first | thin, wet, a little pickup |
+| lay-in flat | the masses, first | wet, a little pickup; covers when the `fill` is tight (spacing about 0.45 x width) |
 | plane | a sky, a wall, a field | a flat's broad plane |
 | tache | broken colour | a short loaded filbert touch, some bristles carrying a second colour |
 | comma | foliage, flowers | a bent touch |
 | wet blend | reflections, skies | works into paint still wet (`wet` 0.75) |
 | dry drag | the light skimming dried ridges | catches only the tops (`tooth`) |
-| scumble | veils over stronger colour | a little wet, a little tooth, partly opaque |
+| scumble | broken light over a textured surface | a little wet, a little tooth, partly opaque |
+| veil | the late veils: pale colour over stronger | low opacity, almost no tooth; two-point strokes |
 | crust touch | the series pictures' crust, thick flowers | heavy load, two colours unmixed |
 | loaded stripe | a striped dress, a sunlit edge | one loaded pull |
 | accent | the few darkest and lightest notes | a small round |
@@ -62,11 +66,11 @@ The tache, crust touch and loaded stripe carry a second colour on some of their 
 stroke, or the `scatter` that lays the touches, an `alt` (a neighbouring hue, or white for a sunlit edge), and each
 touch is broken within itself as well as against its neighbours.
 
-Calibrate `tooth` against what is under it: it is the height the brush skims at, in paint thickness. Over dried
-crust a skim at 0.45 (the dry drag) catches only the ridges, which is the light dragged over the stacks; over bare
-canvas it lays nothing at all. The canvas threads stand about 0.25-0.4 high at this profile's weave, so a skim of
-0.2-0.3 (the scumble) catches them on bare ground. Above about 0.55 on thin paint the canvas's regular weave shows as a
-dotted halftone: keep tooth at 0.45 or below.
+Calibrate `tooth` against what is under it: it is the height the brush skims at, in paint thickness. A dry drag
+reads as his only over thick, dried paint (crust touches laid in an earlier session, then `"dry": true`): there it
+catches the ridges and skips the hollows. Over thin paint or bare canvas the brush meets only the canvas's threads,
+and there even a little tooth prints the weave as a dotted pattern; for veils over thin paint use the veil brush
+(tooth 0.05) instead.
 
 `bend` bows each piece of a sweep, so it is for two-point touches (a comma in the foliage). A longer curved stroke gets
 its curve from its path, with `bend` 0; a three-point path with bend makes a gull-wing.
