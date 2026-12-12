@@ -56,6 +56,13 @@ A film's `main` usually hands its command line to `brushwork::run` (one frame: `
 `brushwork::run_clip` (a stretch: `oilclip <t0> <t1> <dir>`). `brushwork::run_photo_with` paints a photograph.
 `Painting`, `paint_body` and the p5.brush-style `brush_fill` / `brush_wash` / `brush_stroke` lay strokes directly.
 
+### Practice a technique
+
+- [A brush pull, with or without a pinch](docs/brush-width.md): review the widths in a real `sweep_path` plan
+  with `brushwork::lessons::review_sweep`. It asks **Mistake or artistic choice?**, points out the exact width
+  change, and leaves your paint alone.
+- [Two-value heron study](docs/notan.md): change just the far bank's paint so the bird reads at thumbnail size.
+
 ### Lightweight strokes and cached stamps
 
 For a Canvas2D overlay or another lightweight renderer, `brushwork_kit::marks` plans paint without running the oil

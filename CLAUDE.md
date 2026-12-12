@@ -13,6 +13,8 @@ A pure-Rust oil painter (see README.md). Used by music-to-movie-magic (the films
 - **CPU is the reference; the GPU mirrors it.** `strokes.wgsl` follows `Painting::stroke` line by line: change both.
 - **No film-specific code.** Films pass a `Style`. The `OIL_*` switches are engine features: keep them working.
 - **100% Rust.** The CPU path builds for wasm32.
+- **Teach brush technique with opt-in tools.** Make the observation deterministic and explain where and why it
+  triggered. Each finding asks **Mistake or artistic choice?**. Give a controlled example, not a score or silent fix.
 
 ## Painting with it
 A painting is a program (`brushwork-program/1` JSON). Start at [docs/quick-start.md](docs/quick-start.md) (one study,
