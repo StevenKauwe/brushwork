@@ -494,10 +494,32 @@ impl Loaded {
     }
 }
 
-/// The two halves of a pull as `pulp` wants them, to compile them for the vector instructions the machine has. (Rust
-/// never fuses a multiplication and an addition by itself, so every machine paints the same bytes.)
+/// One of the two halves of a pull (`Load`, `Lay`), to be run by `best`.
+trait Half {
+    type Output;
+    fn call(self) -> Self::Output;
+}
+/// Run it compiled for the vector instructions this machine has. (Rust never fuses a multiplication and an addition by
+/// itself, so every machine paints the same bytes.)
+#[cfg(not(target_arch = "wasm32"))]
+fn best<H: Half>(half: H) -> H::Output {
+    struct With<H>(H);
+    impl<H: Half> pulp::NullaryFnOnce for With<H> {
+        type Output = H::Output;
+        #[inline(always)]
+        fn call(self) -> H::Output {
+            self.0.call()
+        }
+    }
+    pulp::Arch::new().dispatch(With(half))
+}
+/// A browser's build has its instructions fixed when it is compiled, and the portable one must hold no vector code.
+#[cfg(target_arch = "wasm32")]
+fn best<H: Half>(half: H) -> H::Output {
+    half.call()
+}
 struct Load<'a>(&'a Pull, [usize; 2], &'a [[f32; 3]], &'a [f32]);
-impl pulp::NullaryFnOnce for Load<'_> {
+impl Half for Load<'_> {
     type Output = Loaded;
     #[inline(always)]
     fn call(self) -> Loaded {
@@ -513,7 +535,7 @@ struct Lay<'a> {
     thick: &'a mut [f32],
     tooth: &'a [f32],
 }
-impl pulp::NullaryFnOnce for Lay<'_> {
+impl Half for Lay<'_> {
     type Output = ();
     #[inline(always)]
     fn call(self) {
@@ -575,7 +597,6 @@ impl Painting {
         let size @ [wi, hi] = self.size();
         assert_eq!(linen.size, size, "the linen is not this canvas's");
         self.strokes += pulls.len() as u32;
-        let arch = pulp::Arch::new();
         let threads = rayon::current_num_threads();
         let band = hi.div_ceil(threads * 3).max(16);
         let mut bands: Vec<Vec<u32>> = vec![vec![]; hi.div_ceil(band)];
@@ -585,12 +606,12 @@ impl Painting {
             let (col, thick) = (&self.col[..], &self.thick[..]);
             if threads == 1 || area < 12_000.0 {
                 for i in &sitting {
-                    let one = arch.dispatch(Load(&pulls[*i as usize], size, &self.col, &self.thick));
-                    arch.dispatch(Lay { which: &[0], loaded: &[one], top: 0, wi, col: &mut self.col, thick: &mut self.thick, tooth: &linen.tooth });
+                    let one = best(Load(&pulls[*i as usize], size, &self.col, &self.thick));
+                    best(Lay { which: &[0], loaded: &[one], top: 0, wi, col: &mut self.col, thick: &mut self.thick, tooth: &linen.tooth });
                 }
                 continue;
             }
-            sitting.par_iter().with_min_len(8).map(|i| arch.dispatch(Load(&pulls[*i as usize], size, col, thick))).collect_into_vec(&mut loaded);
+            sitting.par_iter().with_min_len(8).map(|i| best(Load(&pulls[*i as usize], size, col, thick))).collect_into_vec(&mut loaded);
             bands.iter_mut().for_each(Vec::clear);
             for (i, s) in loaded.iter().enumerate() {
                 if s.rows[0] <= s.rows[1] {
@@ -600,7 +621,7 @@ impl Painting {
             let rows = self.col.par_chunks_mut(band * wi).zip(self.thick.par_chunks_mut(band * wi)).zip(linen.tooth.par_chunks(band * wi));
             rows.zip(&bands).enumerate().for_each(|(b, (((col, thick), tooth), list))| {
                 if !list.is_empty() {
-                    arch.dispatch(Lay { which: list, loaded: &loaded, top: b * band, wi, col, thick, tooth });
+                    best(Lay { which: list, loaded: &loaded, top: b * band, wi, col, thick, tooth });
                 }
             });
         }
