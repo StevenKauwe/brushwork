@@ -134,6 +134,26 @@ Call `p.keep_wet()` to start a wet painting session on the CPU. It counts the pa
 stroke opens the pixels it covers, and `p.open_paint()` gives the open fraction at each pixel. Call `p.dry()` to
 set the whole painting before the next stroke.
 
+### A second brush, laid by the thousand
+
+`Pull` is one pull of another brush: a bundle of unequal hairs that carries the wet colour it crosses along with it. It is
+made for whole pictures of tens of thousands of strokes that something else has planned (a painter working from a 3D
+scene, say). `paint_pulls` primes a `Linen`, lays the pulls in order and lights their ridges:
+
+```rust
+use brushwork::{Linen, Pull, paint_pulls};
+
+let linen = Linen::new(3840, 2160, 1); // weave it once and paint every picture of a film on it
+let pull = Pull { at: [900.0, 400.0], angle: 0.3, len: 220.0, width: 48.0, bend: 12.0, col: [0.8, 0.4, 0.2],
+                  load: 0.9, wet: 0.3, taper: 0.4, opacity: 1.0, seed: 7 };
+let rgb: Vec<u8> = paint_pulls([0.2, 0.11, 0.09], &[pull], &linen);
+```
+
+Each pull reads the paint before it, so their order matters, but pulls that cannot touch each other are laid at the same
+time. With the `gpu` feature and `set_backend(Backend::Gpu)` the graphics card does it all: about 37,000 pulls on a
+3840 x 2160 canvas take about 0.05 s on an RTX 3090, and 0.8 s on an 8-core processor. `Painting::pulls` lays them on a
+canvas you keep, beside `stroke`, on the CPU. Try it: `cargo run --release --example pulls -- out.png`.
+
 ### One sweep along a path
 
 A long stroke (a stripe, a ribbon, a signature) is one sweep of the brush laid as straight pieces that share its

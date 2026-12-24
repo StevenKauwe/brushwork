@@ -11,6 +11,7 @@ A pure-Rust oil painter (see README.md). Used by music-to-movie-magic (the films
   before and after. A change that is meant to change the look says so in its commit and in the consumers' PRs
   (CrabScape's CI repaints its atlas and fails on any byte of drift).
 - **CPU is the reference; the GPU mirrors it.** `strokes.wgsl` follows `Painting::stroke` line by line: change both.
+  The second brush does the same: `hairs.wgsl` follows `hairs.rs`.
 - **No film-specific code.** Films pass a `Style`. The `OIL_*` switches are engine features: keep them working.
 - **100% Rust.** The CPU path builds for wasm32.
 
