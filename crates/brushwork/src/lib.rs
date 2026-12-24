@@ -23,10 +23,14 @@
 #[cfg(feature = "gpu")]
 mod fast_photo;
 mod gpu;
+mod hairs;
 #[cfg(feature = "gpu")]
 pub use fast_photo::{FastPhotoOptions, FastPhotoResolution, paint_photo_image_fast_async, resize_photo_fast};
 #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
 pub use fast_photo::{paint_photo_image_fast, paint_photo_image_fast_at_size, paint_photo_image_steady};
+#[cfg(feature = "gpu")]
+pub use hairs::paint_pulls_async;
+pub use hairs::{Linen, Pull, paint_pulls};
 
 use brushwork_paint::prelude::*;
 use brushwork_paint::{Item, Kind, Lighting, Role};

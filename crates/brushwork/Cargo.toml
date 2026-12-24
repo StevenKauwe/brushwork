@@ -12,6 +12,7 @@ brushwork-kit.workspace = true
 brushwork-paint.workspace = true
 image.workspace = true
 rayon.workspace = true
+pulp = { version = "0.22.3", default-features = false, features = ["std", "x86-v3"] }
 bytemuck = { workspace = true, features = ["derive"] }
 
 # Natively wgpu drives Vulkan, Metal or DirectX itself, and a frame may block until the GPU is done.

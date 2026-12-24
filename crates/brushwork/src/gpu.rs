@@ -286,7 +286,7 @@ pub(crate) use backend::render;
 pub(crate) use backend::{open, render_async};
 
 #[cfg(feature = "gpu")]
-mod backend {
+pub(crate) mod backend {
     use super::*;
     use std::future::Future;
     use std::pin::Pin;
@@ -295,9 +295,11 @@ mod backend {
     use std::task::{Context, Poll, Waker};
     use wgpu::util::DeviceExt;
 
-    struct Gpu {
-        device: wgpu::Device,
-        queue: wgpu::Queue,
+    pub(crate) struct Gpu {
+        pub(crate) device: wgpu::Device,
+        pub(crate) queue: wgpu::Queue,
+        /// the other brush (hairs.wgsl), made when it is first used
+        pub(crate) pulls: std::sync::OnceLock<crate::hairs::Pipes>,
         pipeline: wgpu::ComputePipeline,
         fast_pipelines: Vec<([usize; 2], wgpu::ComputePipeline)>,
         layout: wgpu::BindGroupLayout,
@@ -376,11 +378,11 @@ mod backend {
                     (canvas, pipeline)
                 })
                 .collect();
-            Ok(Gpu { device, queue, pipeline, fast_pipelines, layout, lost, name: info.name })
+            Ok(Gpu { device, queue, pulls: Default::default(), pipeline, fast_pipelines, layout, lost, name: info.name })
         }
     }
 
-    fn current() -> Option<Arc<Gpu>> {
+    pub(crate) fn current() -> Option<Arc<Gpu>> {
         GPU.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|g| !g.lost.load(Ordering::Relaxed))
     }
 
@@ -397,8 +399,8 @@ mod backend {
     }
 
     /// A value a wgpu callback hands over later, as a future (no executor of its own: whoever awaits drives it).
-    struct Later<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
-    fn later<T: Send + 'static>() -> (impl FnOnce(T) + Send + 'static, Later<T>) {
+    pub(crate) struct Later<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
+    pub(crate) fn later<T: Send + 'static>() -> (impl FnOnce(T) + Send + 'static, Later<T>) {
         let slot = Arc::new(Mutex::new((None, None::<Waker>)));
         let tx = slot.clone();
         let send = move |v: T| {

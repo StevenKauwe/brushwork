@@ -4,6 +4,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- A second brush beside `Stroke`: `Pull` (a bundle of unequal hairs that carries wet colour along), laid on a `Linen` by
+  `Painting::pull` / `Painting::pulls` and lit by `Painting::lit_raking`, or all at once by `paint_pulls`
+  (`paint_pulls_async` in a browser). Pulls that cannot touch are laid together, on every core or on the GPU
+  (hairs.wgsl). Additive: **no pixel changes** to anything already painted. New dependency: `pulp`, which picks the
+  vector instructions the processor has.
 - `Stroke::ridges`, `Sweep::ridges` and brushwork-program's brush field `ridges` control how much relief the paint
   keeps (paintings-C13). At 1 (the default) the brush leaves its bristle ridges and side lips. At 0 it lays a smooth
   raised body, 0.56 × load at any width. On a canvas that keeps its paint wet, a stroke never lays below the paint that has set (the
